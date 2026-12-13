@@ -222,7 +222,7 @@ impl McpSession {
             "effect_set" => format!("set {} params on {}", t("effect_type"), seg_label("clip")),
             "effect_remove" => format!("detach {} from {}", t("effect_id"), seg_label("clip")),
             "element_set_transform" => format!("transform {}", seg_label("clip")),
-            "element_set_speed" => format!("speed {} to {}", seg_label("clip"), t("speed")),
+            "element_set_speed" => format!("speed {} to {} (optical_flow={})", seg_label("clip"), t("speed"), args.get("optical_flow").is_some_and(|v| v.as_bool().unwrap_or(false))),
             "element_set_reverse" => format!("reverse {} to {}", seg_label("clip"), t("reverse")),
             "element_set_volume" => format!("volume {} to {}", seg_label("clip"), t("volume")),
             "element_set_fade" => format!("fade {}", seg_label("clip")),
@@ -549,7 +549,17 @@ impl McpSession {
                         fix: "pass {\"speed\": 1.5} (0.25..4)".into(),
                     }
                 })? as f32;
-                let undo_id = dispatch(&mut self.editor, Command::SetSpeed { seg: clip, speed })?;
+                let optical_flow = args.get("optical_flow").and_then(|v| v.as_bool()).unwrap_or(false);
+                // One undo step: batch speed + optical-flow flag together.
+                let cmd = if optical_flow {
+                    Command::Batch(vec![
+                        Command::SetSpeed { seg: clip, speed },
+                        Command::SetOpticalFlow { seg: clip, optical_flow: true },
+                    ])
+                } else {
+                    Command::SetSpeed { seg: clip, speed }
+                };
+                let undo_id = dispatch(&mut self.editor, cmd)?;
                 Ok(serde_json::json!({"undo_id": undo_id}))
             }
             "element_set_reverse" => {
@@ -963,7 +973,13 @@ impl McpSession {
                     return None;
                 }
                 lib.resolve(&seg.material_id).and_then(|p| {
-                    backend.decode_frame(&p, cutora_time::MediaTime(src_us.max(0))).ok()
+                    let at = cutora_time::MediaTime(src_us.max(0));
+                    if seg.optical_flow {
+                        if let Some(f) = backend.decode_optical(&p, at, Some((width.max(1), height.max(1)))) {
+                            return Some(f);
+                        }
+                    }
+                    backend.decode_frame(&p, at).ok()
                 })
             },
             &|name| lib.lut(name),
@@ -1171,8 +1187,14 @@ impl McpSession {
                             return None;
                         }
                         lib.resolve(&seg.material_id).and_then(|p| {
+                            let at = cutora_time::MediaTime(src_us.max(0));
+                            if seg.optical_flow {
+                                if let Some(f) = backend.decode_optical(&p, at, Some((width.max(1), height.max(1)))) {
+                                    return Some(f);
+                                }
+                            }
                             backend
-                                .decode_frame(&p, cutora_time::MediaTime(src_us.max(0)))
+                                .decode_frame(&p, at)
                                 .ok()
                         })
                     },

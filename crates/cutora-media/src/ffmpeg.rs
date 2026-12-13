@@ -337,6 +337,114 @@ pub fn decode_frame_at(
     read_raw_frame(&mut &stdout[..], w, h)
 }
 
+/// Exact argv for an optical-flow interpolated window decode.
+/// Accurate `-ss` after `-i`, then `minterpolate` at `out_fps`, then optional
+/// scale; outputs exactly `take` RGB24 frames on `pipe:1`.
+#[must_use]
+pub fn interpolate_args(
+    path: &Path,
+    start_us: i64,
+    take: u32,
+    out_fps: f64,
+    scale: Option<(u32, u32)>,
+) -> Vec<String> {
+    let filter = if let Some((w, h)) = scale {
+        format!(
+            "minterpolate=fps={out_fps}:mi_mode=mci:mc_mode=aobmc:me_mode=bidir:vsbmc=1,scale={w}:{h}"
+        )
+    } else {
+        format!("minterpolate=fps={out_fps}:mi_mode=mci:mc_mode=aobmc:me_mode=bidir:vsbmc=1")
+    };
+    vec![
+        arg("-i"),
+        path.to_string_lossy().into_owned(),
+        arg("-ss"),
+        us_to_sec(start_us.max(0)),
+        arg("-frames:v"),
+        take.max(1).to_string(),
+        arg("-vf"),
+        filter,
+        arg("-f"),
+        arg("rawvideo"),
+        arg("-pix_fmt"),
+        arg("rgb24"),
+        arg("pipe:1"),
+    ]
+}
+
+/// Pick the middle frame from a concatenated RGB24 stream of `count` frames.
+/// Short streams (EOF) yield the last available frame instead of an error;
+/// an empty stream is a decode error with a fix hint.
+pub fn pick_middle_frame(buf: &[u8], w: u32, h: u32, count: usize) -> Result<Frame> {
+    let frame_bytes = w as usize * h as usize * 3;
+    if frame_bytes == 0 {
+        return Err(MediaError::Decode(
+            "interpolate: zero dimensions (fix: check the file is a real video file)".to_owned(),
+        ));
+    }
+    if buf.len() < frame_bytes {
+        return Err(MediaError::Decode(format!(
+            "interpolate: got {} bytes, need one {w}x{h} frame (fix: the file may be truncated or the seek point past EOF)",
+            buf.len()
+        )));
+    }
+    // Middle of what we actually got (EOF may yield fewer than `count`).
+    let have = (buf.len() / frame_bytes).min(count.max(1));
+    let idx = (have / 2).min(have.saturating_sub(1));
+    let base = idx * frame_bytes;
+    Ok(Frame {
+        width: w,
+        height: h,
+        rgb24: buf[base..base + frame_bytes].to_vec(),
+    })
+}
+
+/// Decode one optical-flow interpolated frame at `at_us`.
+///
+/// Probes the source fps, seeks a small window around `at_us`, runs
+/// `minterpolate` at 2x source fps, and returns the middle frame (which
+/// lands within half an output-frame of `at_us`). Falls back to
+/// [`decode_frame_at`] when the stream reports no fps.
+pub fn decode_interpolated_frame(
+    bins: &FfmpegBins,
+    path: &Path,
+    at_us: i64,
+    scale: Option<(u32, u32)>,
+) -> Result<Frame> {
+    if at_us < 0 {
+        return Err(MediaError::SeekOutOfRange(at_us));
+    }
+    if !path.exists() {
+        return Err(MediaError::NotFound(format!(
+            "{} (fix: check the path exists)",
+            path.display()
+        )));
+    }
+    let info = probe_with(bins, path)?;
+    let vs = info.video_stream().ok_or_else(|| {
+        MediaError::Unsupported(format!(
+            "no video stream in {} (fix: use an audio/image workflow for this file)",
+            path.display()
+        ))
+    })?;
+    let (w, h) = scale.unwrap_or((vs.width.unwrap_or(0), vs.height.unwrap_or(0)));
+    if w == 0 || h == 0 {
+        return Err(MediaError::Decode(
+            "stream has no dimensions (fix: check the file is a real video file)".to_owned(),
+        ));
+    }
+    let src_fps = vs.fps.unwrap_or(30.0).max(1.0);
+    let out_fps = (src_fps * 2.0).max(48.0);
+    // 5 output frames centred on at_us; start two frames early.
+    let take = 5u32;
+    let start_us = (at_us as f64 - 2.0 / out_fps * 1_000_000.0).round() as i64;
+    let (stdout, _) = run_capture(
+        &bins.ffmpeg,
+        &interpolate_args(path, start_us, take, out_fps, Some((w, h))),
+    )?;
+    pick_middle_frame(&stdout, w, h, take as usize)
+}
+
 /// Decode one frame and write it as PNG to `out` (scaled to `width`, aspect kept).
 pub fn thumb_png(
     bins: &FfmpegBins,
@@ -623,6 +731,10 @@ impl crate::DecodeBackend for FfmpegMedia {
     fn decode_frame(&self, path: &Path, at: MediaTime) -> Result<Frame> {
         decode_frame_at(&self.bins, path, at.as_micros(), None)
     }
+
+    fn decode_optical(&self, path: &Path, at: MediaTime, scale: Option<(u32, u32)>) -> Option<Frame> {
+        decode_interpolated_frame(&self.bins, path, at.as_micros(), scale).ok()
+    }
 }
 
 impl crate::ThumbBackend for FfmpegMedia {
@@ -732,6 +844,38 @@ mod tests {
         assert!(joined.contains("-i a.mp4 -ss 1.500000"), "{joined}");
         assert!(joined.contains("scale=320:240"), "{joined}");
         assert!(joined.ends_with("pipe:1"), "{joined}");
+    }
+
+    #[test]
+    fn interpolate_args_are_exact() {
+        let args = interpolate_args(Path::new("a.mp4"), 1_000_000, 5, 60.0, Some((320, 240)));
+        let joined = args.join(" ");
+        assert!(joined.contains("-i a.mp4 -ss "), "{joined}");
+        assert!(joined.contains("minterpolate=fps=60"), "{joined}");
+        assert!(joined.contains("mi_mode=mci"), "{joined}");
+        assert!(joined.contains("scale=320:240"), "{joined}");
+        assert!(joined.contains("-frames:v 5"), "{joined}");
+        assert!(joined.ends_with("pipe:1"), "{joined}");
+    }
+
+    #[test]
+    fn pick_middle_frame_selects_centre() {
+        // 5 frames of 1x1, values 0..4 -> middle is 2.
+        let mut buf = Vec::new();
+        for v in 0..5u8 {
+            buf.extend_from_slice(&[v, v, v]);
+        }
+        let f = pick_middle_frame(&buf, 1, 1, 5).unwrap();
+        assert_eq!(f.rgb24, vec![2, 2, 2]);
+        // Short stream (EOF): last available frame.
+        let short = vec![9u8, 9, 9, 8, 8, 8];
+        let f = pick_middle_frame(&short, 1, 1, 5).unwrap();
+        assert_eq!(f.rgb24, vec![8, 8, 8]);
+        // Empty stream errors with a fix.
+        let err = pick_middle_frame(&[], 1, 1, 5).unwrap_err();
+        assert!(format!("{err}").contains("fix:"));
+        // Zero dimensions error.
+        assert!(pick_middle_frame(&buf, 0, 1, 5).is_err());
     }
 
     #[test]

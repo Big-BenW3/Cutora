@@ -156,11 +156,19 @@ fn action_to_command(
             flip_h: args.get("flip_h").and_then(|v| v.as_bool()),
             flip_v: args.get("flip_v").and_then(|v| v.as_bool()),
         }),
-        "set-speed" => Ok(Command::SetSpeed {
-            seg: parse_seg(&get_str(&args, "clip").or_else(|_| get_str(&args, "id"))?)?,
-            speed: get_f32(&args, "speed")
-                .ok_or_else(|| EditorError::Invalid("missing numeric arg speed".to_owned()))?,
-        }),
+        "set-speed" => {
+            let seg = parse_seg(&get_str(&args, "clip").or_else(|_| get_str(&args, "id"))?)?;
+            let speed = get_f32(&args, "speed")
+                .ok_or_else(|| EditorError::Invalid("missing numeric arg speed".to_owned()))?;
+            if args.get("optical_flow").and_then(|v| v.as_bool()).unwrap_or(false) {
+                Ok(Command::Batch(vec![
+                    Command::SetSpeed { seg, speed },
+                    Command::SetOpticalFlow { seg, optical_flow: true },
+                ]))
+            } else {
+                Ok(Command::SetSpeed { seg, speed })
+            }
+        }
         "set-reverse" => Ok(Command::SetReverse {
             seg: parse_seg(&get_str(&args, "clip").or_else(|_| get_str(&args, "id"))?)?,
             reverse: args.get("reverse").and_then(|v| v.as_bool()).unwrap_or(false),

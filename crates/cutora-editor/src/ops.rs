@@ -427,6 +427,15 @@ pub fn apply(bundle: &mut ProjectBundle, cmd: Command, fps: Fps) -> Result<(), E
             bundle.scenes[loc.0].tracks[loc.1].segments[loc.2].reverse = reverse;
             Ok(())
         }
+        Command::SetOpticalFlow { seg, optical_flow } => {
+            let loc = find_seg_mut(bundle, seg).ok_or(EditorError::SegmentNotFound(seg))?;
+            if loc.4 {
+                let track_id = bundle.scenes[loc.0].tracks[loc.1].id;
+                return Err(EditorError::TrackLocked(track_id));
+            }
+            bundle.scenes[loc.0].tracks[loc.1].segments[loc.2].optical_flow = optical_flow;
+            Ok(())
+        }
         Command::SetVolume { seg, volume } => {
             if !volume.is_finite() || volume < 0.0 || volume > 4.0 {
                 return Err(EditorError::Invalid("volume must be 0..4".to_owned()));

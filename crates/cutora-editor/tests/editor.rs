@@ -596,8 +596,7 @@ fn effect_set_validates_curves_and_lut() {
 }
 
 #[test]
-fn speed_aware_trim_scales_source() {
-    let mut bundle = make_bundle();
+fn speed_aware_trim_scales_source() {    let mut bundle = make_bundle();
     let (_track, seg) = main_track(&mut bundle);
     apply(&mut bundle, Command::SetSpeed { seg, speed: 2.0 }, Fps::F30).unwrap();
     // Head trim 2s timeline = 4s source at 2x.
@@ -746,4 +745,20 @@ fn track_set_and_material_remove() {
     apply(&mut bundle, Command::MaterialRemove { id: "m1".to_owned() }, Fps::F30).unwrap();
     assert!(bundle.materials.is_empty());
     assert!(apply(&mut bundle, Command::MaterialRemove { id: "m1".to_owned() }, Fps::F30).is_err());
+}
+
+#[test]
+fn set_optical_flow_toggles_flag() {
+    let mut bundle = make_bundle();
+    let (_track, seg) = main_track(&mut bundle);
+    assert!(!seg_at(&bundle).optical_flow);
+    apply(&mut bundle, Command::SetOpticalFlow { seg, optical_flow: true }, Fps::F30).unwrap();
+    assert!(seg_at(&bundle).optical_flow);
+    apply(&mut bundle, Command::SetOpticalFlow { seg, optical_flow: false }, Fps::F30).unwrap();
+    assert!(!seg_at(&bundle).optical_flow);
+    // Locked lanes reject.
+    let (track, _) = main_track(&mut bundle);
+    bundle.scenes[0].tracks[0].locked = true;
+    let _ = track;
+    assert!(apply(&mut bundle, Command::SetOpticalFlow { seg, optical_flow: true }, Fps::F30).is_err());
 }

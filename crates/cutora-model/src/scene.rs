@@ -281,6 +281,10 @@ pub struct Segment {
     /// Play source backwards.
     #[serde(default)]
     pub reverse: bool,
+    /// Optical-flow interpolation for slow motion (ffmpeg `minterpolate`;
+    /// falls back to linear resample when unavailable).
+    #[serde(default)]
+    pub optical_flow: bool,
     /// Effect stack in order (chroma-key, background, grade, blur, bloom...).
     #[serde(default)]
     pub effects: Vec<EffectInstance>,
@@ -314,6 +318,7 @@ impl Default for Segment {
             transform: Transform2D::default(),
             speed: 1.0,
             reverse: false,
+            optical_flow: false,
             effects: Vec::new(),
             masks: Vec::new(),
             text: None,

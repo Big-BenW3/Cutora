@@ -18,6 +18,14 @@ pub trait ProbeBackend: Send + Sync {
 pub trait DecodeBackend: Send + Sync {
     /// Decode the frame at `at` from `path` as RGB24.
     fn decode_frame(&self, path: &Path, at: MediaTime) -> Result<Frame>;
+
+    /// Decode an optical-flow interpolated frame at `at` (slow motion).
+    /// Default: `None` (backend has no interpolator — caller falls back to
+    /// [`DecodeBackend::decode_frame`], i.e. linear resample).
+    fn decode_optical(&self, path: &Path, at: MediaTime, scale: Option<(u32, u32)>) -> Option<Frame> {
+        let _ = (path, at, scale);
+        None
+    }
 }
 
 /// Write an exact-tick thumbnail PNG.

@@ -151,6 +151,13 @@ pub enum Command {
         /// Reverse flag.
         reverse: bool,
     },
+    /// Set optical-flow interpolation for slow motion.
+    SetOpticalFlow {
+        /// Clip.
+        seg: SegmentId,
+        /// Enable `minterpolate` decode (falls back to exact seek when unavailable).
+        optical_flow: bool,
+    },
     /// Set volume gain.
     SetVolume {
         /// Clip.

@@ -61,6 +61,7 @@ fn old_segment_json_loads_with_defaults() {
     assert!(seg.masks.is_empty());
     assert!(seg.text.is_none());
     assert_eq!(seg.fade_in_us, 0);
+    assert!(!seg.optical_flow);
 }
 
 #[test]
