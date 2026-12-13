@@ -1,0 +1,20 @@
+[package]
+name = "cutora-media"
+version = "0.1.0"
+edition = "2024"
+
+[lints]
+workspace = true
+
+[features]
+ffmpeg = ["dep:libloading"]
+default = []
+
+[dependencies]
+serde = { workspace = true }
+thiserror = { workspace = true }
+uuid = { workspace = true }
+cutora-time = { workspace = true }
+cutora-model = { workspace = true }
+tokio = { workspace = true }
+libloading = { workspace = true, optional = true }
