@@ -1,0 +1,16 @@
+[package]
+name = "cutcut-mcp"
+version = "0.1.0"
+edition = "2024"
+
+[[bin]]
+name = "cutcut-mcp"
+path = "src/main.rs"
+
+[lints]
+workspace = true
+
+[dependencies]
+clap = { workspace = true }
+serde_json = { workspace = true }
+cutora-mcp = { workspace = true }
