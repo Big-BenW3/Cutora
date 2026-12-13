@@ -1,0 +1,15 @@
+[package]
+name = "cutora-gpu"
+version = "0.1.0"
+edition = "2024"
+
+[lints]
+workspace = true
+
+[dependencies]
+thiserror = { workspace = true }
+wgpu = { workspace = true, optional = true }
+
+[features]
+wgpu = ["dep:wgpu"]
+default = []
