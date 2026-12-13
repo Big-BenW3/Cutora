@@ -1,0 +1,122 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="auto">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Desktop — Cutora Docs</title>
+<meta name="description" content="Tour the Cutora desktop window: material panel, preview, inspector, timeline, keyboard shortcuts and editing flows.">
+<link rel="stylesheet" href="../styles.css">
+</head>
+<body>
+<header class="topbar"><div class="topbar-inner">
+  <a class="logo" href="../index.html">Cut<span>o</span>ra <span style="font-weight:400;font-size:13px;color:var(--muted)">docs</span></a>
+  <label class="menu-btn" for="nav-toggle">☰ Menu</label>
+  <nav>
+    <a href="index.html">Getting started</a>
+    <a href="cli.html">CLI</a>
+    <a href="desktop.html" class="active">Desktop</a>
+    <a href="mcp.html">MCP</a>
+  </nav>
+  <div class="search"><input placeholder="Search docs…" disabled><button class="theme-btn" onclick="toggleTheme()">◐</button></div>
+</div></header>
+<input type="checkbox" id="nav-toggle">
+<div class="layout">
+<aside class="sidebar">
+  <h5>Getting started</h5>
+  <a href="index.html">Overview</a>
+  <a href="index.html#first-video">Your first video</a>
+  <h5>CLI</h5>
+  <a href="cli.html">Command reference</a>
+  <h5>Desktop</h5>
+  <a href="desktop.html" class="active">Window tour</a>
+  <a href="desktop.html#keyboard">Keyboard shortcuts</a>
+  <a href="desktop.html#flows">Editing flows</a>
+  <a href="desktop.html#inspector">Inspector &amp; keyframes</a>
+  <a href="desktop.html#faq">Desktop FAQ</a>
+  <h5>MCP</h5>
+  <a href="mcp.html">Setup</a>
+</aside>
+<main>
+  <div class="crumbs"><a href="../index.html">Cutora</a> / Desktop</div>
+  <h1>Window tour</h1>
+  <p class="lead">The window mirrors CapCut's module layout so muscle memory transfers; the visual tokens are Cutora's own (white + magenta light, black + magenta dark).</p>
+
+  <h2 id="tour">Panels</h2>
+  <table>
+    <tr><th>Area</th><th>What lives there</th><th>What happens on click/drag</th></tr>
+    <tr><td><b>Top bar</b></td><td>Menu, project name, undo/redo, save state, settings, <b>Export ▶</b></td><td>Export opens the dialog (format, quality, fps, audio toggle, file + folder, estimated size). No paywall screen exists.</td></tr>
+    <tr><td><b>Left — Material panel</b></td><td>Media · Audio · Text · Stickers · Effects · Moves · Filters · Fix, with search + sort</td><td>Drag a thumb onto the timeline (appends at playhead, or drops at the x→time position). Double-click appends to MAIN. Right-click: reveal, replace, extract audio.</td></tr>
+    <tr><td><b>Middle — Preview</b></td><td>wgpu canvas (default 1080×1920), transport, fit %, shape switch, time <code>MM:SS:FF</code></td><td>Drag moves (<code>transform.x/y</code>), corners scale (Shift = uniform), handle rotates. Shape switch triggers responsive relayout.</td></tr>
+    <tr><td><b>Right — Inspector</b></td><td>Selection-driven sections built from the params registry</td><td>Every number/color field has a diamond keyframe toggle; typing writes the static value, or the channel when keyframed.</td></tr>
+    <tr><td><b>Bottom — Timeline</b></td><td>Magnet, ripple, scissors, trash, copy, zoom slider; lane headers with mute/hide/lock; keyframe dots; tabs for multiple timelines</td><td>Drag middle = move, drag edge = trim, scissors = split at playhead, trash = delete (ripple closes the gap).</td></tr>
+    <tr><td><b>Status bar</b></td><td>fps · canvas · autosaved time · GPU badge · FFmpeg version</td><td>Tells you at a glance the job is healthy.</td></tr>
+  </table>
+
+  <h2 id="keyboard">Keyboard shortcuts</h2>
+  <table>
+    <tr><th>Keys</th><th>Action</th></tr>
+    <tr><td><span class="kbd">Space</span>, <span class="kbd">J</span> <span class="kbd">K</span> <span class="kbd">L</span></td><td>Play / pause / shuttle</td></tr>
+    <tr><td><span class="kbd">,</span> / <span class="kbd">.</span></td><td>Step one frame backward / forward</td></tr>
+    <tr><td><span class="kbd">S</span> or <span class="kbd">Ctrl</span>+<span class="kbd">B</span></td><td>Split selected clip at playhead (out-animations rebased)</td></tr>
+    <tr><td><span class="kbd">Ctrl</span>+<span class="kbd">D</span></td><td>Duplicate clip (new ids, same material ref)</td></tr>
+    <tr><td><span class="kbd">Delete</span></td><td>Delete (ripple closes the gap when enabled)</td></tr>
+    <tr><td><span class="kbd">Ctrl</span>+<span class="kbd">Z</span> / <span class="kbd">Ctrl</span>+<span class="kbd">Y</span></td><td>Undo / redo — same stack as CLI and AI edits</td></tr>
+  </table>
+
+  <h2 id="flows">Editing flows</h2>
+  <h3>A. First vertical video</h3>
+  <ol class="steps">
+    <li><b>New job</b> with shape 9:16 → canvas <code>1080×1920</code>.</li>
+    <li><b>Import</b> a 2-minute phone clip (copied to <code>assets/video/</code>, probed for exact ticks).</li>
+    <li><b>Drag to MAIN</b>, trim edges, <b>split at 7s</b> into 3 parts.</li>
+    <li><b>Text tab → drag a title</b>, type; drag music, set volume 0.3 + 1s fades.</li>
+    <li><b>Play</b> (scene builder resolves keyframes + effects per frame), then <b>Export High MP4</b> — plays on the phone.</li>
+  </ol>
+  <h3>B. Blur + grow keyframe</h3>
+  <ol class="steps">
+    <li>Click the clip → Effects → blur.</li>
+    <li>Diamond ON at size 1.0 (T0), move +2s, size 1.5 — dots appear on the keyframe lane.</li>
+    <li>Preview resolves the number channel per frame; export bakes the same passes.</li>
+  </ol>
+  <h3>C. Captions (local)</h3>
+  <ol class="steps">
+    <li>Select clip → Captions → Recognise (local transcription, never cloud).</li>
+    <li>Fix spelling — flat style + rich content stay in sync.</li>
+    <li>Restyle the whole caption lane from the lane header (bulk commit).</li>
+  </ol>
+  <h3>D. Fix a mistake</h3>
+  <ol class="steps">
+    <li>Press <span class="kbd">Ctrl</span>+<span class="kbd">Z</span> — pops clicks, typed commands and AI batches alike.</li>
+    <li>Autosave fires ~2s after each change (temp → fsync → rename → <code>.bak</code>). Kill mid-write → reopen gets the last good version.</li>
+  </ol>
+
+  <h2 id="inspector">Inspector &amp; keyframes</h2>
+  <p>Sections are generated from the shared params registry — the same definitions the CLI validates. A new property appears in the inspector, CLI and MCP at once:</p>
+  <table>
+    <tr><th>Section</th><th>Controls</th></tr>
+    <tr><td>Video</td><td>Scale X/Y (linkable), transform X/Y (−1…1, +y up), rotation°, flip H/V, alpha, speed 0.25–4× + curve, reverse, stabilise</td></tr>
+    <tr><td>Audio</td><td>Volume (allows &gt;1, e.g. 1.81), fades in/out, balance/pan, pitch-keep, loudness target</td></tr>
+    <tr><td>Text</td><td>Font, size, colour + alpha, spacing, border, 11-field background, shadow, alignment, path typesetting</td></tr>
+    <tr><td>Effect</td><td>One slider per effect param (e.g. sigma, step, intensity), each keyframable</td></tr>
+    <tr><td>Mask</td><td>Shape (circle/rect/linear/mirror/heart/star), centre, size, rotation, round, feather, expansion, invert, stroke + shadow</td></tr>
+    <tr><td>Speed</td><td>Constant rate vs curve editor (<code>curve_speed</code> points)</td></tr>
+  </table>
+  <div class="callout tip"><b>Diamond behaviour.</b> Grey = static (typing writes the static value). Magenta = keyframed at the playhead (typing writes the channel, scrubbing interpolates). Right-click a keyframe dot for easing (line / bezier + shared graph).</div>
+
+  <h2 id="faq">Desktop FAQ</h2>
+  <details class="faq"><summary>The preview is black / GPU badge says off. What now?</summary><div class="a">The headless fallback is rendering (CPU, still correct). Install GPU drivers / Vulkan support, restart, and check the status bar badge. Export works either way — it uses the same compositor offscreen.</div></details>
+  <details class="faq"><summary>My drag does nothing / snaps somewhere odd.</summary><div class="a">Magnet snapping pulls to edges, beats, markers and the playhead — toggle the magnet icon to drag freely. Locked lanes reject all edits with a toast; unlock the lane header first.</div></details>
+  <details class="faq"><summary>Where did my clip go after split?</summary><div class="a">Splits keep the left half's id and give the right half a fresh id (see the status toast). Use the timeline <code>list</code> equivalent — lane headers show clip counts — or undo once.</div></details>
+  <details class="faq"><summary>Can I open a CapCut project?</summary><div class="a">Yes: import the <code>draft_content.json</code> (CLI <code>capcut-import</code> today; File → Import in the desktop when the shell lands). Timings, NDC transforms and material links map 1:1; downloadable effects become placeholders with warnings.</div></details>
+  <details class="faq"><summary>Does the desktop need the internet?</summary><div class="a">No. Fonts are bundled, transcription is local, effects are local WGSL. Unplug and everything still works.</div></details>
+
+  <div class="pager">
+    <a href="cli.html"><small>← Previous</small>CLI reference</a>
+    <a href="mcp.html" style="text-align:right"><small>Next →</small>MCP server</a>
+  </div>
+</main>
+</div>
+<footer>Cut<span>o</span>ra docs · desktop + CLI + MCP over one Rust core</footer>
+<script>function toggleTheme(){const el=document.documentElement;const o=['auto','light','dark'];el.setAttribute('data-theme',o[(o.indexOf(el.getAttribute('data-theme'))+1)%o.length]);}</script>
+</body>
+</html>
