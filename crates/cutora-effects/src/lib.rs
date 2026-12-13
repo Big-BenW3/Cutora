@@ -9,7 +9,11 @@ use std::collections::HashMap;
 pub mod cpu;
 mod resolve_passes;
 
-pub use cpu::{BackgroundMode, ChromaParams, GradeParams, apply_blur, apply_grade, chroma_alpha, composite_background, despill};
+pub use cpu::{
+    BackgroundMode, ChromaParams, GradeParams, Lut3D, apply_blur, apply_denoise, apply_grade,
+    apply_hsl_curves, apply_lut, apply_mosaic, apply_sharpen, apply_vignette, chroma_alpha,
+    composite_background, despill, parse_cube,
+};
 
 /// Stable effect shader id.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -134,7 +138,8 @@ fn resolve_build_passes(
     }
 }
 
-/// Built-in effect catalogue (V1: blur, bloom, chroma-key, background, grade).
+/// Built-in effect catalogue (V1: blur, bloom, chroma-key, background, grade,
+/// sharpen, denoise, vignette, mosaic, hsl-curves, lut).
 pub fn builtin_definitions() -> Vec<EffectDefinition> {
     vec![
         EffectDefinition {
@@ -213,12 +218,87 @@ pub fn builtin_definitions() -> Vec<EffectDefinition> {
             keywords: vec!["color".to_owned(), "grade".to_owned(), "exposure".to_owned()],
             params: vec![
                 ParamDef::Number { key: "exposure".into(), default: 0.0, min: -3.0, max: 3.0, step: 0.1 },
+                ParamDef::Number { key: "brightness".into(), default: 0.0, min: -1.0, max: 1.0, step: 0.01 },
                 ParamDef::Number { key: "contrast".into(), default: 1.0, min: 0.0, max: 2.0, step: 0.05 },
                 ParamDef::Number { key: "saturation".into(), default: 1.0, min: 0.0, max: 2.0, step: 0.05 },
                 ParamDef::Number { key: "warmth".into(), default: 0.0, min: -1.0, max: 1.0, step: 0.05 },
+                ParamDef::Number { key: "temperature".into(), default: 0.0, min: -1.0, max: 1.0, step: 0.05 },
+                ParamDef::Number { key: "tint".into(), default: 0.0, min: -1.0, max: 1.0, step: 0.05 },
             ],
             passes: Some(vec![
                 Pass { shader: ShaderId(30), uniforms: vec![("grade".into(), vec![0.0, 1.0, 1.0, 0.0])] },
+            ]),
+            build_passes: None,
+        },
+        EffectDefinition {
+            effect_type: "sharpen".to_owned(),
+            name: "Sharpen".to_owned(),
+            keywords: vec!["sharpen".to_owned(), "detail".to_owned(), "unsharp".to_owned()],
+            params: vec![
+                ParamDef::Number { key: "radius".into(), default: 2.0, min: 0.0, max: 16.0, step: 0.5 },
+                ParamDef::Number { key: "amount".into(), default: 0.8, min: 0.0, max: 2.0, step: 0.05 },
+            ],
+            passes: Some(vec![
+                Pass { shader: ShaderId(31), uniforms: vec![("sharpen".into(), vec![2.0, 0.8])] },
+            ]),
+            build_passes: None,
+        },
+        EffectDefinition {
+            effect_type: "denoise".to_owned(),
+            name: "Denoise".to_owned(),
+            keywords: vec!["denoise".to_owned(), "noise".to_owned(), "smooth".to_owned()],
+            params: vec![
+                ParamDef::Number { key: "strength".into(), default: 0.5, min: 0.0, max: 1.0, step: 0.05 },
+            ],
+            passes: Some(vec![
+                Pass { shader: ShaderId(32), uniforms: vec![("denoise".into(), vec![0.5])] },
+            ]),
+            build_passes: None,
+        },
+        EffectDefinition {
+            effect_type: "vignette".to_owned(),
+            name: "Vignette".to_owned(),
+            keywords: vec!["vignette".to_owned(), "corners".to_owned(), "frame".to_owned()],
+            params: vec![
+                ParamDef::Number { key: "strength".into(), default: 0.5, min: 0.0, max: 1.0, step: 0.05 },
+                ParamDef::Number { key: "softness".into(), default: 0.6, min: 0.01, max: 1.0, step: 0.05 },
+            ],
+            passes: Some(vec![
+                Pass { shader: ShaderId(33), uniforms: vec![("vignette".into(), vec![0.5, 0.6])] },
+            ]),
+            build_passes: None,
+        },
+        EffectDefinition {
+            effect_type: "mosaic".to_owned(),
+            name: "Mosaic".to_owned(),
+            keywords: vec!["mosaic".to_owned(), "pixelate".to_owned(), "censor".to_owned(), "blur".to_owned()],
+            params: vec![
+                ParamDef::Number { key: "block_size".into(), default: 12.0, min: 2.0, max: 128.0, step: 1.0 },
+            ],
+            passes: Some(vec![
+                Pass { shader: ShaderId(34), uniforms: vec![("mosaic".into(), vec![12.0])] },
+            ]),
+            build_passes: None,
+        },
+        EffectDefinition {
+            effect_type: "hsl-curves".to_owned(),
+            name: "HSL Curves".to_owned(),
+            keywords: vec!["hsl".to_owned(), "curves".to_owned(), "color".to_owned(), "grade".to_owned()],
+            params: vec![
+                ParamDef::Number { key: "hue_shift".into(), default: 0.0, min: -1.0, max: 1.0, step: 0.01 },
+            ],
+            passes: Some(vec![
+                Pass { shader: ShaderId(35), uniforms: vec![("hsl".into(), vec![0.0])] },
+            ]),
+            build_passes: None,
+        },
+        EffectDefinition {
+            effect_type: "lut".to_owned(),
+            name: "3D LUT".to_owned(),
+            keywords: vec!["lut".to_owned(), "cube".to_owned(), "color".to_owned(), "film".to_owned()],
+            params: vec![],
+            passes: Some(vec![
+                Pass { shader: ShaderId(36), uniforms: vec![("lut".into(), vec![1.0])] },
             ]),
             build_passes: None,
         },
