@@ -165,8 +165,11 @@ fn text_frame(
     let bg = [f32_to_u8(background[0]), f32_to_u8(background[1]), f32_to_u8(background[2])];
     let bg_opaque = background[3] >= 0.5;
     let rgb24 = cutora_textgfx::render_text_rgb(&text, canvas_w, canvas_h, fg, bg, &align, size_px);
-    // Coverage: opaque everywhere when bg is opaque; otherwise text pixels only.
-    let alpha = if bg_opaque || text.is_empty() {
+    // Coverage: nothing when there is no text; opaque everywhere when the
+    // background is opaque; text pixels only on a transparent background.
+    let alpha = if text.is_empty() {
+        vec![0u8; canvas_w as usize * canvas_h as usize]
+    } else if bg_opaque {
         vec![255u8; canvas_w as usize * canvas_h as usize]
     } else {
         rgb24
@@ -249,6 +252,23 @@ mod tests {
         let mut b = bundle_one_seg(seg, TrackType::VideoMain);
         b.scenes[0].tracks[0].hidden = true;
         assert!(build_scene(&b, "s1", MediaTime(500_000)).is_empty());
+    }
+
+    #[test]
+    fn empty_text_renders_nothing() {
+        let seg = Segment {
+            target: TimeRange { start: 0, duration: 1_000_000 },
+            text: Some(cutora_model::TextContent {
+                text: String::new(),
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        let b = bundle_one_seg(seg, TrackType::TextManual);
+        let nodes = build_scene(&b, "s1", MediaTime(500_000));
+        assert_eq!(nodes.len(), 1);
+        let mask = nodes[0].mask_alpha.as_ref().unwrap();
+        assert!(mask.iter().all(|&a| a == 0));
     }
 
     #[test]

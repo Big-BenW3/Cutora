@@ -115,16 +115,21 @@ fn action_to_command(
             seg: parse_seg(&get_str(&args, "id")?)?,
             ripple: args.get("ripple").and_then(|v| v.as_bool()).unwrap_or(false),
         }),
-        "clip-add" => Ok(Command::Add {
-            track: parse_track(&get_str(&args, "track")?)?,
-            seg: serde_json::from_value(args.get("seg").cloned().unwrap_or_else(|| {
+        "clip-add" => {
+            let mut seg: cutora_model::scene::Segment = serde_json::from_value(args.get("seg").cloned().unwrap_or_else(|| {
                 serde_json::json!({
                     "target": {"start": get_i64(&args, "at", fps).unwrap_or(0), "duration": get_i64(&args, "duration", fps).unwrap_or(4_000_000)},
                     "material_id": args.get("material_id").and_then(|v| v.as_str()).unwrap_or(""),
                 })
             }))
-            .map_err(|e| EditorError::Invalid(format!("bad seg: {e}")))?,
-        }),
+            .map_err(|e| EditorError::Invalid(format!("bad seg: {e}")))?;
+            // Fresh id every time: a caller-supplied id would collide on repeat use.
+            seg.id = cutora_model::SegmentId::new();
+            Ok(Command::Add {
+                track: parse_track(&get_str(&args, "track")?)?,
+                seg,
+            })
+        }
         "track-add" => Ok(Command::TrackAdd {
             track: cutora_model::TrackId::new(),
             track_type: parse_lane(&get_str(&args, "type").unwrap_or_else(|_| "video_overlay".to_owned()))?,
