@@ -1,0 +1,137 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="auto">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>MCP server — Cutora Docs</title>
+<meta name="description" content="Drive Cutora from Claude, Codex or Cursor: stdio transport, resources, tools, confirm-gating and prompts.">
+<link rel="stylesheet" href="../styles.css">
+</head>
+<body>
+<header class="topbar"><div class="topbar-inner">
+  <a class="logo" href="../index.html">Cut<span>o</span>ra <span style="font-weight:400;font-size:13px;color:var(--muted)">docs</span></a>
+  <label class="menu-btn" for="nav-toggle">☰ Menu</label>
+  <nav>
+    <a href="index.html">Getting started</a>
+    <a href="cli.html">CLI</a>
+    <a href="desktop.html">Desktop</a>
+    <a href="mcp.html" class="active">MCP</a>
+  </nav>
+  <div class="search"><input placeholder="Search docs…" disabled><button class="theme-btn" onclick="toggleTheme()">◐</button></div>
+</div></header>
+<input type="checkbox" id="nav-toggle">
+<div class="layout">
+<aside class="sidebar">
+  <h5>Getting started</h5>
+  <a href="index.html">Overview</a>
+  <h5>CLI</h5>
+  <a href="cli.html">Command reference</a>
+  <h5>Desktop</h5>
+  <a href="desktop.html">Window tour</a>
+  <h5>MCP</h5>
+  <a href="mcp.html" class="active">Setup</a>
+  <a href="mcp.html#resources">Resources</a>
+  <a href="mcp.html#tools">Tools</a>
+  <a href="mcp.html#confirm">Confirm &amp; undo</a>
+  <a href="mcp.html#prompts">Prompts</a>
+  <a href="mcp.html#faq">MCP FAQ</a>
+</aside>
+<main>
+  <div class="crumbs"><a href="../index.html">Cutora</a> / MCP</div>
+  <h1>MCP server</h1>
+  <p class="lead"><code>cutcut-mcp</code> speaks JSON-RPC 2.0 over stdio with LSP-style <code>Content-Length</code> framing — the transport every MCP client already speaks. One process = one job folder = one headless session.</p>
+
+  <h2 id="setup">Setup</h2>
+  <ol class="steps">
+    <li><b>Point the client at the binary</b> with the job folder as its world:
+<pre><code>{
+  "mcpServers": {
+    "cutora": { "command": "cutcut-mcp", "args": ["--dir", "./ep01"] }
+  }
+}</code></pre></li>
+    <li><b>Reads work immediately.</b> The agent calls <code>timeline_get</code> and sees lanes + clips with ids.</li>
+    <li><b>Writes ask first.</b> By default every project-mutating tool replies <code>4001 confirmation required</code> with a human summary + token; the client re-calls with <code>confirm_token</code> to execute. Pass <code>--write-always</code> only if the client takes responsibility.</li>
+    <li><b>Watch it live.</b> Open the same folder in the desktop app — AI edits appear in the timeline and undo with one click.</li>
+  </ol>
+  <div class="callout warn"><b>HTTP note.</b> <code>--http</code> currently exits with “not implemented yet — use stdio”. Stdio is the supported transport for V1.</div>
+
+  <h2 id="resources">Resources</h2>
+  <table>
+    <tr><th>URI</th><th>Opens</th></tr>
+    <tr><td><code>opencut://project</code></td><td>Project identity + canvas + duration</td></tr>
+    <tr><td><code>opencut://project/scenes/{id}</code></td><td>One timeline tab with lanes and clips</td></tr>
+    <tr><td><code>opencut://media/{id}</code></td><td>One store-room asset</td></tr>
+  </table>
+
+  <h2 id="tools">Tools</h2>
+  <h3>Read (always on, no confirm)</h3>
+  <table>
+    <tr><th>Tool</th><th>Args</th><th>Returns</th></tr>
+    <tr><td><code>timeline_get</code></td><td><code>{scene?}</code></td><td><code>{tracks:[{id,type,elements:[{id,material_id,start_us,duration_us}]}]}</code></td></tr>
+    <tr><td><code>element_get</code></td><td><code>{id}</code></td><td>Segment + material + keyframes</td></tr>
+    <tr><td><code>playhead_get / playhead_set</code></td><td><code>{at}</code></td><td>Session playhead (view-only, no undo)</td></tr>
+    <tr><td><code>media_list</code></td><td>—</td><td>Store-room assets</td></tr>
+    <tr><td><code>effect_list</code></td><td>—</td><td><code>[{type,name,params}]</code> from the registry</td></tr>
+    <tr><td><code>keyframe_list</code></td><td><code>{clip}</code></td><td>Animated points per property</td></tr>
+    <tr><td><code>preview_render_frame</code></td><td><code>{at, width?}</code></td><td>PNG <b>file path</b> (open only frames you need, or sample a contact sheet)</td></tr>
+    <tr><td><code>export_status</code> / <code>doctor</code></td><td><code>{job}</code> / —</td><td><code>{pct,eta,…}</code> / env checks with fixes</td></tr>
+    <tr><td><code>checkpoint_create</code></td><td><code>{label}</code></td><td>Restore point id (one-click restore)</td></tr>
+  </table>
+  <h3>Write (confirm-gated, undoable, returns <code>undo_id</code>)</h3>
+  <table>
+    <tr><th>Tool</th><th>Args</th><th>Notes</th></tr>
+    <tr><td><code>element_add</code></td><td><code>{track, material_id?, at?, duration?}</code></td><td>Overlap rejected, never silently shifted</td></tr>
+    <tr><td><code>element_delete</code></td><td><code>{id, ripple?}</code></td><td>Ripple closes the gap on magnetic lanes</td></tr>
+    <tr><td><code>element_trim</code></td><td><code>{id, start?, end?}</code></td><td>Head+tail in one call = one undo step</td></tr>
+    <tr><td><code>element_split</code></td><td><code>{id, at}</code></td><td>Left keeps id, right gets a fresh one</td></tr>
+    <tr><td><code>element_move</code></td><td><code>{id, to, track?}</code></td><td>Cross-lane moves validated</td></tr>
+    <tr><td><code>track_add / track_remove</code></td><td><code>{type,name?}</code> / <code>{id}</code></td><td>Main lane is protected from removal</td></tr>
+    <tr><td><code>effect_apply / effect_remove</code></td><td><code>{clip, effect_type}</code></td><td>Effect type + params validated against the registry</td></tr>
+    <tr><td><code>keyframe_set / keyframe_clear</code></td><td><code>{clip, property, at, value}</code></td><td>Timeline time; converted to clip-local on write</td></tr>
+    <tr><td><code>media_import</code></td><td><code>{path}</code></td><td>Copied into <code>assets/</code>; traversal-safe; placeholder on failure is rolled back</td></tr>
+    <tr><td><code>export_start / export_cancel</code></td><td><code>{format,quality,out}</code> / <code>{job}</code></td><td>Background job; cancel deletes partials</td></tr>
+    <tr><td><code>checkpoint_restore / undo / redo</code></td><td><code>{label}</code> / —</td><td>Same stack as desktop Ctrl+Z</td></tr>
+  </table>
+
+  <h2 id="confirm">Confirm &amp; undo</h2>
+  <ol class="steps">
+    <li><b>Agent calls a write tool</b> with plain args, e.g. <code>element_trim {"id":"…","start":"1s"}</code>.</li>
+    <li><b>Server replies error <code>4001</code></b> with <code>{confirm_token, summary}</code> — <i>nothing was mutated</i>. The client shows the summary (“trim clip abc… start=1s”) to you.</li>
+    <li><b>You approve → agent re-calls</b> the same tool with <code>confirm_token</code>. The server executes the <i>stored</i> args (a bait-and-switch to different args is rejected) and returns <code>{undo_id}</code>.</li>
+    <li><b>Change your mind?</b> <code>undo</code> pops it — or press Ctrl+Z in the desktop. A session checkpoint at batch start + <code>checkpoint_restore</code> rolls back whole batches.</li>
+  </ol>
+  <div class="callout note"><b>Headless ≠ reckless.</b> The server can never raise a modal dialog — every failure is <code>{cause, fix, state}</code>, never a hang. Studio-style capability gates don't apply: headless can do everything the GUI can.</div>
+
+  <h2 id="prompts">Prompts</h2>
+  <table>
+    <tr><th>Prompt</th><th>Use</th></tr>
+    <tr><td><code>summarize_project</code></td><td>“What is this timeline?” — scenes, clips, duration, canvas</td></tr>
+    <tr><td><code>suggest_cuts</code></td><td>“Where should I cut?” — pause/silence proposals for approval, never auto-applied</td></tr>
+    <tr><td><code>caption_fix</code></td><td>“Fix my captions” — spelling/timing proposals for approval</td></tr>
+  </table>
+  <h3>Example run (trim → caption → export)</h3>
+<pre><code>You: "Cut pauses, caption, export 9:16."
+AI: timeline_get → media probes + local VAD finds pauses
+AI: checkpoint_create "before-pause-cut"
+AI: split + delete per pause (ripple) — each returns a new rev
+AI: element_add ×40 text subtitles with ms-relative words
+AI: preview_render_frame at 10s → opens f10.png, nudges words +0.2s
+AI: export_start mp4/high → polls export_status → done + QC</code></pre>
+
+  <h2 id="faq">MCP FAQ</h2>
+  <details class="faq"><summary>Why do writes need confirmation?</summary><div class="a">Because an agent acts on your behalf on your files. The summary shows exactly what will change; the token binds approval to those exact args. Pass <code>--write-always</code> only for fully autonomous harnesses.</div></details>
+  <details class="faq"><summary>Do I get charged per AI call?</summary><div class="a">By Cutora: never. Local tools (trim, preview, keyframes, export) cost nothing. Cloud transcription/generation is omitted in V1 — captions run via local models, effects are local WGSL.</div></details>
+  <details class="faq"><summary>Can two agents edit at once?</summary><div class="a">Each connection gets its own session with its own frame cache and checkpoint (shared-GUI blocking was the Blender-MCP lesson we avoided). The <code>.lock</code> file serialises writers to one job folder.</div></details>
+  <details class="faq"><summary>Why file paths for previews instead of inline images?</summary><div class="a">Context cost. A PNG path costs ~50 tokens until the agent actually needs the pixels; inline images would burn thousands per frame. Sample a contact sheet, open only what matters.</div></details>
+  <details class="faq"><summary>The agent says “unknown tool”. Now what?</summary><div class="a">Have it call <code>tools/list</code> — the catalogue is the contract and always matches the Actions registry 1:1. Tool names are stable across desktop, CLI and MCP.</div></details>
+
+  <div class="pager">
+    <a href="desktop.html"><small>← Previous</small>Desktop</a>
+    <a href="index.html" style="text-align:right"><small>Next →</small>Getting started</a>
+  </div>
+</main>
+</div>
+<footer>Cut<span>o</span>ra docs · desktop + CLI + MCP over one Rust core</footer>
+<script>function toggleTheme(){const el=document.documentElement;const o=['auto','light','dark'];el.setAttribute('data-theme',o[(o.indexOf(el.getAttribute('data-theme'))+1)%o.length]);}</script>
+</body>
+</html>
