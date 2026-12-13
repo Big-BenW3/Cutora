@@ -3,7 +3,7 @@
 //! Light: white background + magenta `#E6007A` primary.
 //! Dark: black `#0A0A0B` background + magenta `#FF2D9A` primary.
 //!
-//! No purple-diamond / paywall patterns. Magenta is the signature color.
+//! No paywall badges or locked-quality patterns. Magenta is the signature color.
 
 /// 8-bit RGBA color (0.0–1.0 floats).
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -225,13 +225,13 @@ mod tests {
     use super::*;
 
     #[test]
-    fn brand_tokens_are_magenta_not_purple() {
+    fn brand_tokens_are_magenta() {
         for primary in [PRIMARY_LIGHT, PRIMARY_DARK] {
             // Magenta: strong red, present blue, almost no green.
             assert!(primary.r > 0.85, "r={}", primary.r);
             assert!(primary.g < 0.25, "g={}", primary.g);
             assert!(primary.b > 0.35, "b={}", primary.b);
-            // Not purple: red must dominate blue.
+            // Signature check: red must dominate blue.
             assert!(primary.r >= primary.b, "r={} b={}", primary.r, primary.b);
         }
     }

@@ -142,7 +142,7 @@ mod tests {
 
     #[test]
     fn frames_185_at_30_truncates() {
-        // 185 * 1e6 / 30 = 6166666.66 -> CapCut truncates -> 6166666
+        // 185 * 1e6 / 30 = 6166666.66 -> imports truncate -> 6166666
         assert_eq!(frames_to_micros_truncate(185, Fps::F30), 6_166_666);
     }
 

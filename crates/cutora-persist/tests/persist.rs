@@ -1,10 +1,10 @@
-//! Headless tests for cutora-persist: new_job, atomic save/load, lock, validate, capcut import.
+//! Headless tests for cutora-persist: new_job, atomic save/load, lock, validate, legacy draft import.
 //! These exercise real file I/O.
 
 use std::fs;
 use cutora_persist::{
     new_job, load_bundle, save_bundle_atomic, acquire_lock, release_lock, validate_bundle,
-    capcut_import, PROJECT_JSON, TRACKS_JSON, MATERIALS_JSON, KEYFRAMES_JSON,
+    legacy_import, PROJECT_JSON, TRACKS_JSON, MATERIALS_JSON, KEYFRAMES_JSON,
 };
 use cutora_model::{ProjectBundle, Scene, Track, TrackType, Segment, TimeRange, Material,
                    MaterialKind};
@@ -212,10 +212,10 @@ fn validate_passes_on_clean_bundle() {
 }
 
 #[test]
-fn capcut_import_maps_tracks() {
-    // Build a minimal CapCut draft_content.json.
+fn legacy_import_maps_tracks() {
+    // Build a minimal timeline draft_content.json.
     let draft = serde_json::json!({
-        "id": "capcut-id",
+        "id": "legacy-id",
         "version": "360000",
         "fps": 30.0,
         "duration": 10000000,
@@ -233,13 +233,13 @@ fn capcut_import_maps_tracks() {
              ]}
         ]
     });
-    let dir = std::env::temp_dir().join(format!("cutcut-capcut-{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("cutcut-draft-{}", std::process::id()));
     let _ = fs::remove_dir_all(&dir);
     fs::create_dir_all(&dir).unwrap();
     let draft_path = dir.join("draft_content.json");
     fs::write(&draft_path, serde_json::to_string(&draft).unwrap()).unwrap();
-    let report = capcut_import(&draft_path).unwrap();
-    assert_eq!(report.bundle.project.id, "capcut-id");
+    let report = legacy_import(&draft_path).unwrap();
+    assert_eq!(report.bundle.project.id, "legacy-id");
     assert_eq!(report.bundle.project.fps, 30.0);
     assert_eq!(report.bundle.scenes.len(), 1);
     let scene = &report.bundle.scenes[0];

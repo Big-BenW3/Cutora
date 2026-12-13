@@ -6,7 +6,7 @@
 
 use cutora_model::SegmentId;
 
-/// Left panel tab (mirrors CapCut `MaterialPanel` sections).
+/// Left panel tab (browser sections: media, audio, text, …).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum BrowserTab {
     /// Media grid.

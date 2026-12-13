@@ -62,8 +62,8 @@ enum Cmd {
     Redo {},
     /// Environment + project checks.
     Doctor {},
-    /// CapCut import.
-    CapcutImport { draft: PathBuf },
+    /// Import a timeline draft file (draft_content.json) from another editor.
+    DraftImport { draft: PathBuf },
     /// Decode + composite a single frame to PNG (Phase 2 preview).
     Preview {
         #[arg(long)] at: String,
@@ -307,8 +307,8 @@ fn dispatch(cli: Cli) -> Result<(), (i32, String)> {
             }
             if ok { Ok(()) } else { Err((4, "doctor: job incomplete".to_owned())) }
         }
-        Cmd::CapcutImport { draft } => {
-            let report = cutora_persist::capcut_import(&draft).map_err(|e| (3, e.to_string()))?;
+        Cmd::DraftImport { draft } => {
+            let report = cutora_persist::legacy_import(&draft).map_err(|e| (3, e.to_string()))?;
             cutora_persist::save_bundle_atomic(&cli.dir, &report.bundle).map_err(|e| (4, e.to_string()))?;
             out_json(cli.json, serde_json::json!({"warnings": report.warnings}),
                 format!("imported, {} warnings", report.warnings.len()));

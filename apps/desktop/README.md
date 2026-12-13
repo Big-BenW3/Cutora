@@ -6,7 +6,7 @@ Native-feeling desktop shell over the shared core. Headless logic (theme, layout
 cargo run -p cutora-desktop --features gui
 ```
 
-Layout (mirrors CapCut so muscle memory transfers): top bar (menu, name, undo/redo, **Export ▶**) → left Material panel / middle wgpu preview / right selection-driven inspector → bottom full-width timeline (magnet, ripple, scissors, zoom, keyframe dots).
+Layout (classic timeline-editor layout, so muscle memory transfers): top bar (menu, name, undo/redo, **Export ▶**) → left Material panel / middle wgpu preview / right selection-driven inspector → bottom full-width timeline (magnet, ripple, scissors, zoom, keyframe dots).
 
 Branding: light = white `#FFFFFF` + magenta `#E6007A` · dark = black `#0A0A0B` + magenta `#FF2D9A`. No paywall screens exist.
 

@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Cutora — Free timeline video editor (desktop + CLI + MCP)</title>
-<meta name="description" content="Cutora is a free CapCut-alike timeline editor. Desktop app, headless CLI, and MCP server over one Rust core. No paywall. No credits. Works offline.">
+<meta name="description" content="Cutora is a free timeline video editor. Desktop app, headless CLI, and MCP server over one Rust core. No paywall. No credits. Works offline.">
 <style>
   :root{
     --bg:#FFFFFF; --fg:#1A1A1A; --muted:#71717A;
@@ -89,14 +89,14 @@
 <main>
   <div class="hero">
     <h1>Free timeline video editing.<br><span>No paywall. No credits.</span></h1>
-    <p>Cutora looks and feels like CapCut — lanes, preview, inspector, export — but every button and every export quality works for free. One Rust core drives three surfaces: a desktop app, a headless CLI, and an MCP server your AI agent can drive while you watch.</p>
+    <p>Cutora has the classic timeline-editor layout — lanes, preview, inspector, export — but every button and every export quality works for free. One Rust core drives three surfaces: a desktop app, a headless CLI, and an MCP server your AI agent can drive while you watch.</p>
     <a class="btn primary" href="docs/">Read the docs</a>
     <a class="btn ghost" href="#cli">Read the CLI docs</a>
     <div class="badges">
       <div class="badge"><b>V1</b>&nbsp;desktop + CLI + MCP</div>
       <div class="badge">MP4 / WebM, 720p → 4K</div>
       <div class="badge">Works offline</div>
-      <div class="badge">CapCut draft import</div>
+      <div class="badge">Draft import</div>
     </div>
   </div>
 
@@ -138,7 +138,7 @@ cutora delete &lt;id&gt; [--ripple]  |  cutora undo  |  cutora redo
 cutora keyframe set --clip &lt;id&gt; --prop transform.x --at 2s --value 0.5
 cutora preview --at 5s --width 540 --out frame.png
 cutora export --out ep01.mp4 --format mp4 --quality high --wait --stream
-cutora capcut-import ./draft_content.json   # CapCut draft -&gt; Cutora job
+cutora draft-import ./draft_content.json   # timeline draft -&gt; Cutora job
 cutora doctor</code></pre>
     <h3>Export progress (NDJSON)</h3>
 <pre><code>{"pct":12.0,"eta_s":40.0}
@@ -148,7 +148,7 @@ cutora doctor</code></pre>
 
   <section id="desktop">
     <h2>Desktop <span>.</span></h2>
-    <p class="sub">Native-feeling GPUI window. Top: browser | preview | inspector. Bottom: full-width timeline. Muscle memory from CapCut transfers; the visual tokens are ours (white + magenta light, black + magenta dark).</p>
+    <p class="sub">Native-feeling GPUI window. Top: browser | preview | inspector. Bottom: full-width timeline. Classic lane-based muscle memory transfers; the visual tokens are ours (white + magenta light, black + magenta dark).</p>
     <div class="layout">
       <div class="bar">≡&nbsp; project name &nbsp;&nbsp; undo redo &nbsp;&nbsp; save state &nbsp;&nbsp; <b style="color:var(--primary)">Export ▶</b></div>
       <div class="row">
@@ -221,7 +221,7 @@ cutcut-mcp --dir ./ep01 --write-always</code></pre>
     <h2>Security notes <span>.</span></h2>
     <table>
       <tr><th>Risk</th><th>Handling</th></tr>
-      <tr><td>Hostile CapCut draft with absolute paths</td><td>Importer keeps ids only; path-like refs are dropped with a warning, never read/copied/executed</td></tr>
+      <tr><td>Hostile draft file with absolute paths</td><td>Importer keeps ids only; path-like refs are dropped with a warning, never read/copied/executed</td></tr>
       <tr><td><code>../../etc/passwd</code> import</td><td>Only the final filename is kept; destination is always inside <code>assets/&lt;kind&gt;/</code></td></tr>
       <tr><td>Malformed decoder frame</td><td>Compositor returns a typed error instead of panicking in the render path</td></tr>
       <tr><td>Agent runaway writes</td><td>Confirm-gating + session checkpoint + undo stack shared with the user</td></tr>

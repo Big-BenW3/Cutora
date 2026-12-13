@@ -49,7 +49,7 @@
 <main>
   <div class="crumbs"><a href="../index.html">Cutora</a> / Getting started</div>
   <h1>Overview</h1>
-  <p class="lead">Cutora is a free CapCut-alternative timeline editor. One Rust core drives three surfaces — a desktop app, a headless CLI, and an MCP server — over the same job folder, with the same undo stack.</p>
+  <p class="lead">Cutora is a free timeline video editor. One Rust core drives three surfaces — a desktop app, a headless CLI, and an MCP server — over the same job folder, with the same undo stack.</p>
 
   <h2 id="install">Installation</h2>
   <ol class="steps">
@@ -98,7 +98,7 @@ MCP (server)   ──┘                                  ▲ undo stack ▲</co
   <h2 id="security">Security notes</h2>
   <table>
     <tr><th>Risk</th><th>Handling</th></tr>
-    <tr><td>Hostile CapCut draft with absolute <code>C:\…</code> paths</td><td>Importer keeps ids only; path-like refs are dropped with a warning — never read, copied or executed.</td></tr>
+    <tr><td>Hostile draft file with absolute <code>C:\…</code> paths</td><td>Importer keeps ids only; path-like refs are dropped with a warning — never read, copied or executed.</td></tr>
     <tr><td><code>../../etc</code> import escape</td><td>Only the final filename is kept; the destination is always inside <code>assets/&lt;kind&gt;/</code>.</td></tr>
     <tr><td>Malformed decoder frame</td><td>Compositor returns a typed error instead of panicking in the render path.</td></tr>
     <tr><td>Agent runaway writes (MCP)</td><td>Confirm-gating + session checkpoint + the same undo stack you Ctrl+Z.</td></tr>

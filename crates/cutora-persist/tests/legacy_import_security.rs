@@ -1,7 +1,7 @@
-//! Headless tests for capcut import security + shape handling.
-//! Uses `capcut_import_str` (pure, no disk I/O).
+//! Headless tests for legacy draft import security + shape handling.
+//! Uses `legacy_import_str` (pure, no disk I/O).
 
-use cutora_persist::capcut_import_str;
+use cutora_persist::legacy_import_str;
 use std::path::Path;
 
 #[test]
@@ -20,19 +20,19 @@ fn absolute_draft_paths_never_leak_into_bundle() {
                 "material_id": "vid-1",
                 "target_timerange": {"start": 0, "duration": 5000000},
                 "source_timerange": {"start": 0, "duration": 5000000},
-                "extra_material_refs": ["C:\\Users\\Victim\\AppData\\Local\\CapCut\\secret.mp4"]
+                "extra_material_refs": ["C:\\Users\\Victim\\AppData\\Local\\OtherEditor\\secret.mp4"]
             }]
         }],
         "materials": {
             "videos": [{
                 "id": "vid-1",
-                "path": "C:\\Users\\Victim\\AppData\\Local\\CapCut\\secret.mp4",
+                "path": "C:\\Users\\Victim\\AppData\\Local\\OtherEditor\\secret.mp4",
                 "duration": 5000000
             }]
         }
     });
     let report =
-        capcut_import_str(&serde_json::to_string(&draft).unwrap(), Path::new("draft_content.json"))
+        legacy_import_str(&serde_json::to_string(&draft).unwrap(), Path::new("draft_content.json"))
             .unwrap();
     // No absolute path may appear anywhere in the imported bundle.
     let json = serde_json::to_string(&report.bundle).unwrap();
@@ -45,7 +45,7 @@ fn absolute_draft_paths_never_leak_into_bundle() {
 
 #[test]
 fn malformed_draft_errors_clearly() {
-    let err = capcut_import_str("not json at all", Path::new("draft_content.json")).unwrap_err();
+    let err = legacy_import_str("not json at all", Path::new("draft_content.json")).unwrap_err();
     assert!(format!("{err:?}").contains("Decode"));
 }
 
@@ -56,7 +56,7 @@ fn empty_tracks_import_opens() {
         "tracks": []
     });
     let report =
-        capcut_import_str(&serde_json::to_string(&draft).unwrap(), Path::new("draft_content.json"))
+        legacy_import_str(&serde_json::to_string(&draft).unwrap(), Path::new("draft_content.json"))
             .unwrap();
     assert_eq!(report.bundle.scenes.len(), 1);
     assert!(report.bundle.scenes[0].tracks.is_empty());

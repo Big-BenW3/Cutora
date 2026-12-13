@@ -15,7 +15,7 @@ cutora keyframe set --clip <id> --prop transform.x --at 2s --value 0.5
 cutora undo | cutora redo
 cutora preview --at 5s --width 540 --out frame.png
 cutora export --out ep.mp4 --format mp4 --quality high --wait --stream
-cutora capcut-import ./draft_content.json
+cutora draft-import ./draft_content.json   # timeline draft from another editor
 cutora doctor
 ```
 

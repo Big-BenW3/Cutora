@@ -6,7 +6,7 @@ Signature color: **Magenta**.
 - Dark mode: Black `#0A0A0B` background + Magenta `#FF2D9A` primary.
 
 Rules:
-- Never use purple-diamond / paywall patterns. No `VipBiz` equivalent.
+- Never use paywall badges, locked-quality patterns, or credit meters.
 - Tokens live in one place when desktop lands (`apps/desktop/src/theme.rs`):
   `background / foreground / primary(magenta) / border / accent`.
 - CLI/MCP stay unbranded (plain text / JSON). Branding applies to desktop UI only.

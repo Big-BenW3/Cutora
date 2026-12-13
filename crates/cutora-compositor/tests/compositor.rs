@@ -57,7 +57,7 @@ fn composite_single_red_frame() {
 
 #[test]
 fn composite_alpha_blends() {
-    // Blue node on top of red node with alpha 0.5 -> purple-ish.
+    // Blue node on top of red node with alpha 0.5 -> blended magenta.
     let red = red_frame();
     let blue = blue_frame();
     let nodes = vec![

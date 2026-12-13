@@ -1,4 +1,4 @@
-//! Load / save / atomic / validate / CapCut import.
+//! Load / save / atomic / validate / legacy draft import.
 //!
 //! Job folder shape:
 //! ```text
@@ -8,12 +8,12 @@
 //! ```
 
 mod atomic;
-mod capcut;
+mod legacy;
 mod lock;
 mod validate;
 
 pub use atomic::{load_bundle, save_bundle_atomic};
-pub use capcut::{capcut_import, capcut_import_str, CapcutImportReport};
+pub use legacy::{legacy_import, legacy_import_str, LegacyImportReport};
 pub use lock::{acquire_lock, release_lock};
 pub use validate::{validate_bundle, ValidationError};
 

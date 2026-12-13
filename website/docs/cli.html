@@ -59,7 +59,7 @@
     <tr><td><code>undo / redo</code></td><td>Pop the shared undo stack</td><td><code>cutora undo</code></td></tr>
     <tr><td><code>preview</code></td><td>Composite one frame to PNG (no ffmpeg needed)</td><td><code>cutora preview --at 5s --width 540 --out f.png</code></td></tr>
     <tr><td><code>export</code></td><td>Encode MP4/WebM with progress + cancel</td><td><code>cutora export --out ep.mp4 --quality high --wait</code></td></tr>
-    <tr><td><code>capcut-import</code></td><td>Convert a CapCut <code>draft_content.json</code> into a job</td><td><code>cutora capcut-import ./draft_content.json</code></td></tr>
+    <tr><td><code>draft-import</code></td><td>Convert a timeline draft file (<code>draft_content.json</code>) from another editor into a job</td><td><code>cutora draft-import ./draft_content.json</code></td></tr>
     <tr><td><code>doctor</code></td><td>Project / ffmpeg / GPU checks with fix hints</td><td><code>cutora doctor</code></td></tr>
   </table>
   <div class="callout tip"><b>Global flags.</b> <code>--dir &lt;folder&gt;</code> selects the job (default <code>.</code>). <code>--json</code> switches human text to machine JSON. Time arguments accept every format below.</div>

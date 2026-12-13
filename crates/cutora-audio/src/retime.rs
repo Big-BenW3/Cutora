@@ -37,7 +37,7 @@ mod tests {
 
     #[test]
     fn retime_rounds_up() {
-        // 11.3667s at 1.5x -> 7.5778s -> CapCut rounds up to whole frame
+        // 11.3667s at 1.5x -> 7.5778s -> rounds up to whole frame
         let d = retime_target_duration(11_366_700, 1.5);
         assert_eq!(d, 7_577_800);
     }

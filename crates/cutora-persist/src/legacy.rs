@@ -1,4 +1,5 @@
-//! Minimal CapCut `draft_content.json` importer.
+//! Minimal timeline-draft (`draft_content.json`) importer for moving
+//! projects over from other timeline editors.
 //!
 //! Maps tracks[].segments[] 1:1, keeps us, NDC untouched, builds
 //! material index for `extra_material_refs`. Missing files become
@@ -8,14 +9,14 @@ use super::PersistError;
 
 /// Import warnings + produced bundle.
 #[derive(Debug)]
-pub struct CapcutImportReport {
+pub struct LegacyImportReport {
     /// Result bundle.
     pub bundle: cutora_model::ProjectBundle,
     /// Non-fatal warnings (missing media etc).
     pub warnings: Vec<String>,
 }
 
-/// Import CapCut draft JSON file into our bundle.
+/// Import a timeline draft JSON file into our bundle.
 ///
 /// # Errors
 /// Returns [`PersistError`] on unreadable / unparsable draft.
@@ -25,19 +26,19 @@ pub struct CapcutImportReport {
 /// copied, or executed — only `material_id`s are kept and reported as
 /// placeholders. Importing a hostile draft cannot touch files outside the
 /// draft file itself.
-pub fn capcut_import(path: &std::path::Path) -> Result<CapcutImportReport, PersistError> {
+pub fn legacy_import(path: &std::path::Path) -> Result<LegacyImportReport, PersistError> {
     let raw = std::fs::read_to_string(path).map_err(|source| PersistError::Io {
         path: path.to_path_buf(),
         source,
     })?;
-    capcut_import_str(&raw, path)
+    legacy_import_str(&raw, path)
 }
 
-/// Import CapCut draft JSON text (pure, no I/O — headless-testable).
+/// Import timeline draft JSON text (pure, no I/O — headless-testable).
 ///
 /// # Errors
 /// Returns [`PersistError`] on unparsable draft.
-pub fn capcut_import_str(raw: &str, path: &std::path::Path) -> Result<CapcutImportReport, PersistError> {
+pub fn legacy_import_str(raw: &str, path: &std::path::Path) -> Result<LegacyImportReport, PersistError> {
     let v: serde_json::Value =
         serde_json::from_str(raw).map_err(|source| PersistError::Decode {
             path: path.to_path_buf(),
@@ -169,7 +170,7 @@ pub fn capcut_import_str(raw: &str, path: &std::path::Path) -> Result<CapcutImpo
     }
     bundle.scenes.push(scene);
     super::recompute_duration(&mut bundle);
-    Ok(CapcutImportReport { bundle, warnings })
+    Ok(LegacyImportReport { bundle, warnings })
 }
 
 /// True when a draft string looks like a filesystem path rather than an id.

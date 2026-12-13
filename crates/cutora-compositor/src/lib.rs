@@ -16,7 +16,7 @@ pub struct DrawNode {
     pub seg_id: cutora_model::SegmentId,
     pub track_type: TrackType,
     pub frame: Frame,
-    /// NDC transform (x,y centre-origin, +y up) ported from CapCut segment.clip.
+    /// NDC transform (x,y centre-origin, +y up) from the segment clip.
     pub transform: Transform,
     pub alpha: f32,
     pub render_index: i64,
@@ -82,7 +82,7 @@ pub fn compose_frame(
 fn blit_node(out: &mut [u8], width: u32, height: u32, node: &DrawNode) {
     let fw = node.frame.width as f32;
     let fh = node.frame.height as f32;
-    // Fit scale to canvas (contain, matches CapCut crop behaviour).
+    // Fit scale to canvas (contain, standard crop behaviour).
     let fit = (width as f32 / fw).min(height as f32 / fh);
     let sx = fit * node.transform.scale[0];
     let sy = fit * node.transform.scale[1];

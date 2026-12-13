@@ -1,13 +1,13 @@
 # Cutora
 
-**Free CapCut-alternative timeline video editor — desktop app, headless CLI, and MCP server over one Rust core. No paywall. No credits. Works offline.**
+**Free timeline video editor — desktop app, headless CLI, and MCP server over one Rust core. No paywall. No credits. Works offline.**
 
 [![Rust 2024](https://img.shields.io/badge/rust-edition%202024-orange)](https://www.rust-lang.org)
 [![License: MIT](https://img.shields.io/badge/license-MIT-magenta)](LICENSE)
 [![Tests](https://img.shields.io/badge/tests-165%2B-brightgreen)](#testing)
 [![FFmpeg](https://img.shields.io/badge/ffmpeg-8.1.3-blue)](#stack)
 
-Cutora lets you make video by placing clips, pictures, words, stickers, music and effects on lanes, watching the result, and exporting an MP4 — with the CapCut layout you already know. Every editing control and every export quality present in the app is usable and exportable. There is no subscription module, no credit meter, no locked 4K.
+Cutora lets you make video by placing clips, pictures, words, stickers, music and effects on lanes, watching the result, and exporting an MP4 — with the classic timeline-editor layout you already know. Every editing control and every export quality present in the app is usable and exportable. There is no subscription module, no credit meter, no locked 4K.
 
 Three surfaces share one brain over the same job folder:
 
@@ -91,7 +91,7 @@ MCP (server)   ──┘                                  ▲ undo stack ▲
 
 **Non-negotiables (enforced in code, not just docs):**
 
-1. Time is `i64` microseconds, frame-quantised on write (`40f@30 = 1333334±1`, `185f = 6166666` — CapCut truncation replicated on import).
+1. Time is `i64` microseconds, frame-quantised on write (`40f@30 = 1333334±1`, `185f = 6166666` — imported drafts truncate, never round).
 2. Saves are atomic: `*.tmp → fsync → rename → .bak`. Kill mid-write → reopen gets the last good version.
 3. Schema `version` gates on major; unknown future keys are ignored with a warning, never silently migrated.
 4. New effect/property = definition + registry + test; desktop/CLI/MCP inherit it.
@@ -109,7 +109,7 @@ Cutora/
   crates/
     cutora-time         MediaTime(i64 µs), parse (6.5s/250ms/12f@30/HH:MM:SS:FF)
     cutora-model        pure serde types (Project/Scene/Track/Segment/Material/Keyframe)
-    cutora-persist      new/load/atomic save/lock/validate/CapCut import (path-sanitised)
+    cutora-persist      new/load/atomic save/lock/validate/legacy draft import (path-sanitised)
     cutora-editor       the ONLY mutator: CommandManager + undo/checkpoint + broadcast
     cutora-actions      named Action catalogue + keybinding migrations
     cutora-media        probe/decode ports (stub always; FFmpeg 8.1.3 behind feature)
@@ -155,7 +155,7 @@ Headless-first: pure-logic suites (time parsing, round-trips, coerce, resolve, m
 
 ## Security model
 
-- CapCut `draft_content.json` import **never** reads, copies or executes draft `path` fields — absolute `C:\…` paths are dropped with a warning; the timeline still opens.
+- Timeline draft (`draft_content.json`) import **never** reads, copies or executes draft `path` fields — absolute `C:\…` paths are dropped with a warning; the timeline still opens.
 - CLI `import` keeps only the final filename; `../../etc/x.mp4` lands inside `assets/<kind>/` and cannot escape the job.
 - Compositor returns typed errors on malformed/short/zero-size frames instead of panicking in the render path.
 - Export cancellation deletes the partial file; saves are atomic with `.bak` rotation.

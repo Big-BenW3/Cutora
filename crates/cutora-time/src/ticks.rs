@@ -14,7 +14,7 @@ pub fn micros_per_frame(fps: Fps) -> f64 {
     1_000_000.0 / fps.0
 }
 
-/// Convert frame count to us by truncation (matches CapCut import).
+/// Convert frame count to us by truncation (matches imported drafts).
 #[must_use]
 pub fn frames_to_micros_truncate(frames: i64, fps: Fps) -> i64 {
     ((frames as f64) * 1_000_000.0 / fps.0).trunc() as i64

@@ -4,15 +4,15 @@
 use cutora_time::{parse_time, frames_to_micros_truncate, Fps, MediaTime, TimeError};
 
 #[test]
-fn frames_40_at_30_truncates_like_capcut() {
-    // CapCut truncates, not rounds: 40f@30 = 1333333.33 -> 1333333
+fn frames_40_at_30_truncates_like_imports() {
+    // Imported drafts truncate, not round: 40f@30 = 1333333.33 -> 1333333
     let us = frames_to_micros_truncate(40, Fps::F30);
     assert!((us - 1_333_333).abs() <= 1, "got {us}");
 }
 
 #[test]
 fn frames_185_at_30_truncates() {
-    // 185 * 1e6 / 30 = 6166666.66 -> CapCut truncates -> 6166666
+    // 185 * 1e6 / 30 = 6166666.66 -> truncate -> 6166666
     assert_eq!(frames_to_micros_truncate(185, Fps::F30), 6_166_666);
 }
 

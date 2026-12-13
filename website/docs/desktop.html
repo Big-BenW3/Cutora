@@ -39,7 +39,7 @@
 <main>
   <div class="crumbs"><a href="../index.html">Cutora</a> / Desktop</div>
   <h1>Window tour</h1>
-  <p class="lead">The window mirrors CapCut's module layout so muscle memory transfers; the visual tokens are Cutora's own (white + magenta light, black + magenta dark).</p>
+  <p class="lead">The window uses the classic editor module layout so muscle memory transfers; the visual tokens are Cutora's own (white + magenta light, black + magenta dark).</p>
 
   <h2 id="tour">Panels</h2>
   <table>
@@ -107,7 +107,7 @@
   <details class="faq"><summary>The preview is black / GPU badge says off. What now?</summary><div class="a">The headless fallback is rendering (CPU, still correct). Install GPU drivers / Vulkan support, restart, and check the status bar badge. Export works either way — it uses the same compositor offscreen.</div></details>
   <details class="faq"><summary>My drag does nothing / snaps somewhere odd.</summary><div class="a">Magnet snapping pulls to edges, beats, markers and the playhead — toggle the magnet icon to drag freely. Locked lanes reject all edits with a toast; unlock the lane header first.</div></details>
   <details class="faq"><summary>Where did my clip go after split?</summary><div class="a">Splits keep the left half's id and give the right half a fresh id (see the status toast). Use the timeline <code>list</code> equivalent — lane headers show clip counts — or undo once.</div></details>
-  <details class="faq"><summary>Can I open a CapCut project?</summary><div class="a">Yes: import the <code>draft_content.json</code> (CLI <code>capcut-import</code> today; File → Import in the desktop when the shell lands). Timings, NDC transforms and material links map 1:1; downloadable effects become placeholders with warnings.</div></details>
+  <details class="faq"><summary>Can I open projects from other editors?</summary><div class="a">Yes: import the <code>draft_content.json</code> (CLI <code>draft-import</code> today; File → Import in the desktop when the shell lands). Timings, NDC transforms and material links map 1:1; downloadable effects become placeholders with warnings.</div></details>
   <details class="faq"><summary>Does the desktop need the internet?</summary><div class="a">No. Fonts are bundled, transcription is local, effects are local WGSL. Unplug and everything still works.</div></details>
 
   <div class="pager">
