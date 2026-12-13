@@ -6,15 +6,12 @@ edition = "2024"
 [lints]
 workspace = true
 
-[features]
-ffmpeg = ["dep:libloading"]
-default = []
-
 [dependencies]
 serde = { workspace = true }
+serde_json = { workspace = true }
 thiserror = { workspace = true }
 uuid = { workspace = true }
 cutora-time = { workspace = true }
 cutora-model = { workspace = true }
 tokio = { workspace = true }
-libloading = { workspace = true, optional = true }
+image = { workspace = true }

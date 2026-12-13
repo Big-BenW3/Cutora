@@ -1,25 +1,33 @@
-//! Backend trait ports — core never names a FFmpeg symbol directly.
+//! Backend trait ports — decode needs a file, so backends take paths.
+//!
+//! The headless `StubBackend` in `stub.rs` and the real FFmpeg subprocess
+//! backend in `ffmpeg.rs` both implement these traits, so surfaces can swap
+//! backends without touching call sites.
 
-use crate::{AssetId, Frame, ProbeInfo, Result};
+use crate::{Frame, ProbeInfo, Result};
 use cutora_time::MediaTime;
 use std::path::Path;
 
 /// Probe a media file (stream ticks — never container-rounded duration).
 pub trait ProbeBackend: Send + Sync {
+    /// Probe `path`, returning per-stream info and total duration in us.
     fn probe(&self, path: &Path) -> Result<ProbeInfo>;
 }
 
-/// Decode one frame at `at` (MediaTime) for `asset`.
+/// Decode one video frame at `at`.
 pub trait DecodeBackend: Send + Sync {
-    fn decode_frame(&self, asset: &AssetId, at: MediaTime) -> Result<Frame>;
+    /// Decode the frame at `at` from `path` as RGB24.
+    fn decode_frame(&self, path: &Path, at: MediaTime) -> Result<Frame>;
 }
 
 /// Write an exact-tick thumbnail PNG.
 pub trait ThumbBackend: Send + Sync {
-    fn thumb(&self, asset: &AssetId, at: MediaTime, out: &Path) -> Result<()>;
+    /// Decode the frame at `at` from `path` and write it as PNG to `out`.
+    fn thumb(&self, path: &Path, at: MediaTime, out: &Path) -> Result<()>;
 }
 
 /// Waveform peaks for an audio asset.
 pub trait WaveBackend: Send + Sync {
-    fn waves(&self, asset: &AssetId, samples: usize) -> Result<Vec<f32>>;
+    /// Return `samples` peak values in `[0.0, 1.0]` across the whole file.
+    fn waves(&self, path: &Path, samples: usize) -> Result<Vec<f32>>;
 }

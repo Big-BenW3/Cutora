@@ -27,6 +27,9 @@ pub struct StreamInfo {
     pub sample_rate: Option<i32>,
     pub channels: Option<i32>,
     pub duration_us: Option<i64>,
+    /// Average frame rate for video streams (`None` when unknown, e.g. stills).
+    #[serde(default)]
+    pub fps: Option<f64>,
 }
 
 /// Probe result for a media file.
