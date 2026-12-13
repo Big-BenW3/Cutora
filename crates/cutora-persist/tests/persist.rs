@@ -42,6 +42,7 @@ fn make_bundle() -> ProjectBundle {
                     keyframes: Vec::new(),
                     group_id: String::new(),
                     extra_refs: Vec::new(),
+                    ..Default::default()
                 }],
                 muted: false,
                 hidden: false,
@@ -55,6 +56,7 @@ fn make_bundle() -> ProjectBundle {
             path: "assets/video/a.mp4".to_owned(),
             duration_us: 10_000_000,
             name: "a.mp4".to_owned(),
+            ..Default::default()
         }],
     }
 }
@@ -192,6 +194,7 @@ fn validate_rejects_overlapping_segments() {
         keyframes: Vec::new(),
         group_id: String::new(),
         extra_refs: Vec::new(),
+        ..Default::default()
     });
     let err = validate_bundle(&bundle).unwrap_err();
     assert!(format!("{err:?}").contains("overlap"));

@@ -760,6 +760,7 @@ impl McpSession {
                     path: dest_rel,
                     duration_us: 0,
                     name: fname,
+                    ..Default::default()
                 },
             })
             .map_err(|e| {
@@ -928,6 +929,7 @@ mod tests {
                         keyframes: Vec::new(),
                         group_id: String::new(),
                         extra_refs: Vec::new(),
+                        ..Default::default()
                     }],
                     muted: false,
                     hidden: false,
@@ -941,6 +943,7 @@ mod tests {
                 path: "assets/video/a.mp4".to_owned(),
                 duration_us: 10_000_000,
                 name: "a.mp4".to_owned(),
+                ..Default::default()
             }],
         }
     }

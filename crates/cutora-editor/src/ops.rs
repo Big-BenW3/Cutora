@@ -49,6 +49,7 @@ pub fn apply(bundle: &mut ProjectBundle, cmd: Command, fps: Fps) -> Result<(), E
                 return Err(EditorError::TrackLocked(track_id));
             }
             let s = &mut bundle.scenes[loc.0].tracks[loc.1].segments[loc.2];
+            let speed = if s.speed.is_finite() && s.speed > 0.0 { s.speed } else { 1.0 };
             match edge {
                 Edge::Head => {
                     let old_start = s.target.start;
@@ -62,10 +63,19 @@ pub fn apply(bundle: &mut ProjectBundle, cmd: Command, fps: Fps) -> Result<(), E
                     }
                     s.target.start = to_us;
                     s.target.duration = new_dur;
-                    // Head trim advances source.start, target.start moves.
+                    // Source mapping is speed-scaled; reverse trims the other end.
                     if let Some(src) = s.source.as_mut() {
-                        src.start += delta;
-                        src.duration -= delta;
+                        let src_delta = (delta as f64 * speed as f64).round() as i64;
+                        if s.reverse {
+                            // Timeline head = source tail: shrink from the tail.
+                            src.duration -= src_delta;
+                        } else {
+                            src.start += src_delta;
+                            src.duration -= src_delta;
+                        }
+                        if src.duration < 0 {
+                            src.duration = 0;
+                        }
                     }
                 }
                 Edge::Tail => {
@@ -74,9 +84,20 @@ pub fn apply(bundle: &mut ProjectBundle, cmd: Command, fps: Fps) -> Result<(), E
                     if new_dur <= 0 {
                         return Err(EditorError::Invalid("trim empties clip".to_owned()));
                     }
+                    let delta = new_dur - s.target.duration;
                     s.target.duration = new_dur;
                     if let Some(src) = s.source.as_mut() {
-                        src.duration = new_dur;
+                        let src_delta = (delta as f64 * speed as f64).round() as i64;
+                        if s.reverse {
+                            // Timeline tail = source head: grow/shrink the head.
+                            src.start -= src_delta;
+                            src.duration += src_delta;
+                        } else {
+                            src.duration += src_delta;
+                        }
+                        if src.duration < 0 {
+                            src.duration = 0;
+                        }
                     }
                 }
             }
@@ -94,22 +115,52 @@ pub fn apply(bundle: &mut ProjectBundle, cmd: Command, fps: Fps) -> Result<(), E
             if at_us <= orig.target.start || at_us >= orig.target.end() {
                 return Err(EditorError::Invalid("split point outside clip".to_owned()));
             }
+            let speed = if orig.speed.is_finite() && orig.speed > 0.0 { orig.speed } else { 1.0 };
+            let was_reverse = orig.reverse;
             let left_dur = at_us - orig.target.start;
             let right_dur = orig.target.end() - at_us;
+            // Timeline durations map to source via speed.
+            let left_src_dur = (left_dur as f64 * speed as f64).round() as i64;
+            let right_src_dur = (right_dur as f64 * speed as f64).round() as i64;
             let mut left = orig.clone();
             left.target.duration = left_dur;
-            if let Some(src) = left.source.as_mut() {
-                src.duration = left_dur;
-            }
-            // Out-animations rebase: kept inside keyframes (no-op here, documented).
             let mut right = orig;
             right.id = SegmentId::new();
             right.target.start = at_us;
             right.target.duration = right_dur;
-            if let Some(src) = right.source.as_mut() {
-                src.start += left_dur;
-                src.duration = right_dur;
+            match (left.source.as_mut(), right.source.as_mut()) {
+                (Some(lsrc), Some(rsrc)) => {
+                    if was_reverse {
+                        // Reversed: early timeline = late source.
+                        // Left (early) takes the tail slice, right (late) the head slice.
+                        lsrc.start += right_src_dur;
+                        lsrc.duration = left_src_dur;
+                        rsrc.duration = right_src_dur;
+                    } else {
+                        lsrc.duration = left_src_dur;
+                        rsrc.start += left_src_dur;
+                        rsrc.duration = right_src_dur;
+                    }
+                }
+                _ => {}
             }
+            // Split keyframes at the cut: points before the cut stay left (rebased
+            // to left-local), points at/after move right (rebased to right-local).
+            for kf in left.keyframes.iter_mut() {
+                kf.points.retain(|p| p.at_us < left_dur);
+            }
+            for kf in right.keyframes.iter_mut() {
+                let mut kept = Vec::new();
+                for p in kf.points.drain(..) {
+                    if p.at_us >= left_dur {
+                        let mut np = p;
+                        np.at_us -= left_dur;
+                        kept.push(np);
+                    }
+                }
+                kf.points = kept;
+            }
+            right.keyframes.retain(|k| !k.points.is_empty());
             track.segments[loc.2] = left;
             track.segments.insert(loc.2 + 1, right);
             track.segments.sort_by_key(|s| s.target.start);
@@ -256,17 +307,50 @@ pub fn apply(bundle: &mut ProjectBundle, cmd: Command, fps: Fps) -> Result<(), E
         Command::EffectAttach { seg, effect_id } => {
             let loc = find_seg_mut(bundle, seg).ok_or(EditorError::SegmentNotFound(seg))?;
             let s = &mut bundle.scenes[loc.0].tracks[loc.1].segments[loc.2];
-            if !s.extra_refs.iter().any(|e| e == &effect_id) {
-                s.extra_refs.push(effect_id);
+            let norm = cutora_effects::normalize_effect_id(&effect_id).to_owned();
+            let def = cutora_effects::lookup_builtin(&norm).ok_or_else(|| {
+                EditorError::Invalid(format!(
+                    "unknown effect {effect_id} (fix: use chroma-key, background-blur, background-remove, grade, gaussian-blur or bloom)"
+                ))
+            })?;
+            // extra_refs stays as the legacy companion list.
+            let ref_name = format!("effect:{norm}");
+            if !s.extra_refs.iter().any(|e| e == &ref_name) {
+                s.extra_refs.push(ref_name);
+            }
+            // Real stack entry with definition defaults (idempotent).
+            if !s.effects.iter().any(|e| cutora_effects::normalize_effect_id(&e.effect_id) == norm) {
+                let mut params = std::collections::HashMap::new();
+                for p in &def.params {
+                    if let cutora_effects::ParamDef::Number { key, default, .. } = p {
+                        params.insert(key.clone(), *default);
+                    }
+                }
+                // Chroma/background need RGB channel keys (default green).
+                if norm == "chroma-key" || norm == "background-blur" || norm == "background-remove" {
+                    params.entry("key_r".into()).or_insert(0.0);
+                    params.entry("key_g".into()).or_insert(1.0);
+                    params.entry("key_b".into()).or_insert(0.0);
+                }
+                s.effects.push(cutora_model::EffectInstance {
+                    effect_id: norm,
+                    params,
+                    enabled: true,
+                });
             }
             Ok(())
         }
         Command::EffectDetach { seg, effect_id } => {
             let loc = find_seg_mut(bundle, seg).ok_or(EditorError::SegmentNotFound(seg))?;
             let s = &mut bundle.scenes[loc.0].tracks[loc.1].segments[loc.2];
-            let before = s.extra_refs.len();
-            s.extra_refs.retain(|e| e != &effect_id);
-            if s.extra_refs.len() == before {
+            let norm = cutora_effects::normalize_effect_id(&effect_id);
+            let before_fx = s.effects.len();
+            s.effects.retain(|e| cutora_effects::normalize_effect_id(&e.effect_id) != norm);
+            let ref_name = format!("effect:{norm}");
+            let ref_alt = effect_id.clone();
+            let before_refs = s.extra_refs.len();
+            s.extra_refs.retain(|e| e != &ref_name && e != &ref_alt);
+            if s.effects.len() == before_fx && s.extra_refs.len() == before_refs {
                 return Err(EditorError::Invalid(format!("effect {effect_id} not attached")));
             }
             Ok(())
@@ -279,6 +363,159 @@ pub fn apply(bundle: &mut ProjectBundle, cmd: Command, fps: Fps) -> Result<(), E
                 )));
             }
             bundle.materials.push(material);
+            Ok(())
+        }
+        Command::MaterialRemove { id } => {
+            let before = bundle.materials.len();
+            bundle.materials.retain(|m| m.id != id);
+            if bundle.materials.len() == before {
+                return Err(EditorError::Invalid(format!("material {id} not found")));
+            }
+            Ok(())
+        }
+        Command::SetTransform { seg, x, y, scale_x, scale_y, rotation_deg, alpha, flip_h, flip_v } => {
+            let loc = find_seg_mut(bundle, seg).ok_or(EditorError::SegmentNotFound(seg))?;
+            if loc.4 {
+                let track_id = bundle.scenes[loc.0].tracks[loc.1].id;
+                return Err(EditorError::TrackLocked(track_id));
+            }
+            let s = &mut bundle.scenes[loc.0].tracks[loc.1].segments[loc.2];
+            if let Some(v) = x { s.transform.x = v.clamp(-2.0, 2.0); }
+            if let Some(v) = y { s.transform.y = v.clamp(-2.0, 2.0); }
+            if let Some(v) = scale_x {
+                if v <= 0.0 || !v.is_finite() {
+                    return Err(EditorError::Invalid("scale_x must be > 0".to_owned()));
+                }
+                s.transform.scale_x = v.clamp(0.01, 10.0);
+            }
+            if let Some(v) = scale_y {
+                if v <= 0.0 || !v.is_finite() {
+                    return Err(EditorError::Invalid("scale_y must be > 0".to_owned()));
+                }
+                s.transform.scale_y = v.clamp(0.01, 10.0);
+            }
+            if let Some(v) = rotation_deg { s.transform.rotation_deg = v.clamp(-360.0, 360.0); }
+            if let Some(v) = alpha {
+                if !v.is_finite() || v < 0.0 || v > 1.0 {
+                    return Err(EditorError::Invalid("alpha must be 0..1".to_owned()));
+                }
+                s.transform.alpha = v;
+            }
+            if let Some(v) = flip_h { s.transform.flip_h = v; }
+            if let Some(v) = flip_v { s.transform.flip_v = v; }
+            Ok(())
+        }
+        Command::SetSpeed { seg, speed } => {
+            if !speed.is_finite() || speed < 0.25 || speed > 4.0 {
+                return Err(EditorError::Invalid("speed must be 0.25..4".to_owned()));
+            }
+            let loc = find_seg_mut(bundle, seg).ok_or(EditorError::SegmentNotFound(seg))?;
+            if loc.4 {
+                let track_id = bundle.scenes[loc.0].tracks[loc.1].id;
+                return Err(EditorError::TrackLocked(track_id));
+            }
+            bundle.scenes[loc.0].tracks[loc.1].segments[loc.2].speed = speed;
+            Ok(())
+        }
+        Command::SetReverse { seg, reverse } => {
+            let loc = find_seg_mut(bundle, seg).ok_or(EditorError::SegmentNotFound(seg))?;
+            if loc.4 {
+                let track_id = bundle.scenes[loc.0].tracks[loc.1].id;
+                return Err(EditorError::TrackLocked(track_id));
+            }
+            bundle.scenes[loc.0].tracks[loc.1].segments[loc.2].reverse = reverse;
+            Ok(())
+        }
+        Command::SetVolume { seg, volume } => {
+            if !volume.is_finite() || volume < 0.0 || volume > 4.0 {
+                return Err(EditorError::Invalid("volume must be 0..4".to_owned()));
+            }
+            let loc = find_seg_mut(bundle, seg).ok_or(EditorError::SegmentNotFound(seg))?;
+            bundle.scenes[loc.0].tracks[loc.1].segments[loc.2].volume = volume;
+            Ok(())
+        }
+        Command::SetFade { seg, fade_in_us, fade_out_us } => {
+            let loc = find_seg_mut(bundle, seg).ok_or(EditorError::SegmentNotFound(seg))?;
+            let s = &mut bundle.scenes[loc.0].tracks[loc.1].segments[loc.2];
+            if let Some(v) = fade_in_us {
+                if v < 0 || v > s.target.duration {
+                    return Err(EditorError::Invalid("fade_in_us out of range".to_owned()));
+                }
+                s.fade_in_us = v;
+            }
+            if let Some(v) = fade_out_us {
+                if v < 0 || v > s.target.duration {
+                    return Err(EditorError::Invalid("fade_out_us out of range".to_owned()));
+                }
+                s.fade_out_us = v;
+            }
+            Ok(())
+        }
+        Command::SetVisible { seg, visible } => {
+            let loc = find_seg_mut(bundle, seg).ok_or(EditorError::SegmentNotFound(seg))?;
+            bundle.scenes[loc.0].tracks[loc.1].segments[loc.2].visible = visible;
+            Ok(())
+        }
+        Command::EffectSet { seg, effect_id, params, enabled } => {
+            let loc = find_seg_mut(bundle, seg).ok_or(EditorError::SegmentNotFound(seg))?;
+            let norm = cutora_effects::normalize_effect_id(&effect_id).to_owned();
+            let def = cutora_effects::lookup_builtin(&norm).ok_or_else(|| {
+                EditorError::Invalid(format!("unknown effect {effect_id}"))
+            })?;
+            let validated = cutora_effects::validate_params(&def, &params);
+            let s = &mut bundle.scenes[loc.0].tracks[loc.1].segments[loc.2];
+            match s.effects.iter_mut().find(|e| cutora_effects::normalize_effect_id(&e.effect_id) == norm) {
+                Some(e) => {
+                    e.params = validated;
+                    e.enabled = enabled;
+                }
+                None => {
+                    s.effects.push(cutora_model::EffectInstance {
+                        effect_id: norm.clone(),
+                        params: validated,
+                        enabled,
+                    });
+                    let ref_name = format!("effect:{norm}");
+                    if !s.extra_refs.iter().any(|e| e == &ref_name) {
+                        s.extra_refs.push(ref_name);
+                    }
+                }
+            }
+            Ok(())
+        }
+        Command::MaskAdd { seg, mask } => {
+            if mask.width <= 0.0 || mask.height <= 0.0 || !mask.width.is_finite() || !mask.height.is_finite() {
+                return Err(EditorError::Invalid("mask width/height must be > 0".to_owned()));
+            }
+            if !(0.0..=1.0).contains(&mask.feather) || !(0.0..=0.5).contains(&mask.round_corner) {
+                return Err(EditorError::Invalid("mask feather must be 0..1, round_corner 0..0.5".to_owned()));
+            }
+            let loc = find_seg_mut(bundle, seg).ok_or(EditorError::SegmentNotFound(seg))?;
+            bundle.scenes[loc.0].tracks[loc.1].segments[loc.2].masks.push(mask);
+            Ok(())
+        }
+        Command::MaskClear { seg } => {
+            let loc = find_seg_mut(bundle, seg).ok_or(EditorError::SegmentNotFound(seg))?;
+            bundle.scenes[loc.0].tracks[loc.1].segments[loc.2].masks.clear();
+            Ok(())
+        }
+        Command::SetText { seg, text } => {
+            let loc = find_seg_mut(bundle, seg).ok_or(EditorError::SegmentNotFound(seg))?;
+            bundle.scenes[loc.0].tracks[loc.1].segments[loc.2].text = text;
+            Ok(())
+        }
+        Command::TrackSet { track, muted, hidden, locked, name } => {
+            let loc = find_track_mut(bundle, track).ok_or(EditorError::TrackNotFound(track))?;
+            let t = &mut bundle.scenes[loc.0].tracks[loc.1];
+            if let Some(v) = muted { t.muted = v; }
+            if let Some(v) = hidden { t.hidden = v; }
+            if let Some(v) = locked { t.locked = v; }
+            if let Some(v) = name {
+                if v.len() > 64 {
+                    return Err(EditorError::Invalid("track name too long (max 64)".to_owned()));
+                }
+                t.name = v;
+            }
             Ok(())
         }
     }

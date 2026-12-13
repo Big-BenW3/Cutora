@@ -1486,6 +1486,7 @@ dependencies = [
 name = "cutora-audio"
 version = "0.1.0"
 dependencies = [
+ "cutora-animation",
  "cutora-model",
  "cutora-time",
  "thiserror 2.0.21",
@@ -1495,11 +1496,13 @@ dependencies = [
 name = "cutora-compositor"
 version = "0.1.0"
 dependencies = [
+ "cutora-animation",
  "cutora-effects",
  "cutora-gpu",
  "cutora-masks",
  "cutora-media",
  "cutora-model",
+ "cutora-textgfx",
  "cutora-time",
  "serde",
  "thiserror 2.0.21",
@@ -1524,6 +1527,7 @@ name = "cutora-editor"
 version = "0.1.0"
 dependencies = [
  "cutora-compositor",
+ "cutora-effects",
  "cutora-model",
  "cutora-persist",
  "cutora-time",
@@ -1570,6 +1574,7 @@ name = "cutora-masks"
 version = "0.1.0"
 dependencies = [
  "cutora-gpu",
+ "cutora-model",
 ]
 
 [[package]]

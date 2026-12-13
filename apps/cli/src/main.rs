@@ -205,12 +205,18 @@ fn dispatch(cli: Cli) -> Result<(), (i32, String)> {
             }
             std::fs::copy(&path, &dest).map_err(|e| (3, format!("copy failed: {e}")))?;
             let id = uuid::Uuid::new_v4().to_string();
+            // Real probe: resolve duration/fps via FFmpeg when available.
+            // Missing ffmpeg is not fatal — the clip imports with duration 0
+            // and resolves on the next machine with ffmpeg installed.
+            let (duration_us, fps) = probe_import(&dest).unwrap_or((0, None));
             b.materials.push(cutora_model::Material {
                 id: id.clone(),
                 kind,
                 path: dest_rel,
-                duration_us: 0,
+                duration_us,
                 name: fname,
+                fps,
+                ..Default::default()
             });
             cutora_persist::save_bundle_atomic(&cli.dir, &b).map_err(|e| (4, e.to_string()))?;
             out_json(cli.json, serde_json::json!({"mediaId": id}), format!("imported {id}"));
@@ -368,6 +374,15 @@ fn dispatch(cli: Cli) -> Result<(), (i32, String)> {
             if result.success { Ok(()) } else { Err((4, result.error.unwrap_or_else(|| "export failed".to_owned()))) }
         }
     }
+}
+
+/// Probe an imported file for duration/fps. Returns `(0, None)` when ffmpeg
+/// is absent or the probe fails (import still succeeds; duration resolves later).
+fn probe_import(path: &std::path::Path) -> Option<(i64, Option<f32>)> {
+    let bins = cutora_media::FfmpegBins::resolve().ok()?;
+    let info = cutora_media::probe_with(&bins, path).ok()?;
+    let fps = info.video_stream().and_then(|s| s.fps).map(|f| f as f32);
+    Some((info.duration_us, fps))
 }
 
 /// Locate ffmpeg binary (PATH or CUTORA_FFMPEG_BIN).

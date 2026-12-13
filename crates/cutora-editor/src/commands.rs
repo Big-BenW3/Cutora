@@ -109,6 +109,114 @@ pub enum Command {
         /// Material entry.
         material: cutora_model::Material,
     },
+    /// Remove a material from the pool (segments referencing it keep a dangling
+    /// id until re-linked; validate_bundle reports it).
+    MaterialRemove {
+        /// Material id.
+        id: String,
+    },
+    /// Set static transform fields (None = leave unchanged).
+    /// Keyframed animation uses KeyframeSet on `transform.*` paths.
+    SetTransform {
+        /// Clip.
+        seg: SegmentId,
+        /// NDC x.
+        x: Option<f32>,
+        /// NDC y.
+        y: Option<f32>,
+        /// Scale factors.
+        scale_x: Option<f32>,
+        /// Scale Y.
+        scale_y: Option<f32>,
+        /// Rotation degrees clockwise.
+        rotation_deg: Option<f32>,
+        /// Opacity 0..1.
+        alpha: Option<f32>,
+        /// Mirror flags.
+        flip_h: Option<bool>,
+        /// Mirror vertical.
+        flip_v: Option<bool>,
+    },
+    /// Set playback speed 0.25..4 (retimes source mapping).
+    SetSpeed {
+        /// Clip.
+        seg: SegmentId,
+        /// New speed.
+        speed: f32,
+    },
+    /// Set reverse playback.
+    SetReverse {
+        /// Clip.
+        seg: SegmentId,
+        /// Reverse flag.
+        reverse: bool,
+    },
+    /// Set volume gain.
+    SetVolume {
+        /// Clip.
+        seg: SegmentId,
+        /// Linear gain >= 0.
+        volume: f32,
+    },
+    /// Set fades (us).
+    SetFade {
+        /// Clip.
+        seg: SegmentId,
+        /// Fade in us >= 0.
+        fade_in_us: Option<i64>,
+        /// Fade out us >= 0.
+        fade_out_us: Option<i64>,
+    },
+    /// Set clip visibility.
+    SetVisible {
+        /// Clip.
+        seg: SegmentId,
+        /// Visible flag.
+        visible: bool,
+    },
+    /// Upsert an effect with validated params (creates or updates in place).
+    EffectSet {
+        /// Clip.
+        seg: SegmentId,
+        /// Effect id (e.g. `chroma-key`, `effect:grade`).
+        effect_id: String,
+        /// Numeric params (validated + clamped against the definition).
+        params: std::collections::HashMap<String, f64>,
+        /// Enabled flag.
+        enabled: bool,
+    },
+    /// Add a mask instance to a clip.
+    MaskAdd {
+        /// Clip.
+        seg: SegmentId,
+        /// Mask config.
+        mask: cutora_model::MaskInstance,
+    },
+    /// Remove all masks from a clip.
+    MaskClear {
+        /// Clip.
+        seg: SegmentId,
+    },
+    /// Set text content (None clears to no text).
+    SetText {
+        /// Clip.
+        seg: SegmentId,
+        /// Text content.
+        text: Option<cutora_model::TextContent>,
+    },
+    /// Set lane flags (None = leave unchanged).
+    TrackSet {
+        /// Lane id.
+        track: TrackId,
+        /// Muted flag.
+        muted: Option<bool>,
+        /// Hidden flag.
+        hidden: Option<bool>,
+        /// Locked flag.
+        locked: Option<bool>,
+        /// Display name.
+        name: Option<String>,
+    },
     /// Atomic batch (one undo step).
     Batch(Vec<Command>),
 }

@@ -39,6 +39,7 @@ fn make_bundle() -> ProjectBundle {
                     keyframes: Vec::new(),
                     group_id: String::new(),
                     extra_refs: Vec::new(),
+                ..Default::default()
                 }],
                 muted: false,
                 hidden: false,
@@ -52,6 +53,7 @@ fn make_bundle() -> ProjectBundle {
             path: "assets/video/a.mp4".to_owned(),
             duration_us: 10_000_000,
             name: "a.mp4".to_owned(),
+        ..Default::default()
         }],
     }
 }
@@ -139,6 +141,7 @@ fn overlap_insert_rejected() {
         keyframes: Vec::new(),
         group_id: String::new(),
         extra_refs: Vec::new(),
+    ..Default::default()
     };
     assert!(apply(&mut bundle, Command::Add { track, seg: dup }, Fps::F30).is_err());
     assert_eq!(segs(&bundle), 1);
@@ -159,6 +162,7 @@ fn non_overlapping_insert_succeeds() {
         keyframes: Vec::new(),
         group_id: String::new(),
         extra_refs: Vec::new(),
+    ..Default::default()
     };
     apply(&mut bundle, Command::Add { track, seg: new_seg }, Fps::F30).unwrap();
     assert_eq!(segs(&bundle), 2);
@@ -188,6 +192,7 @@ fn move_into_overlap_rejected() {
         keyframes: Vec::new(),
         group_id: String::new(),
         extra_refs: Vec::new(),
+    ..Default::default()
     };
     apply(&mut bundle, Command::Add { track, seg: clip2 }, Fps::F30).unwrap();
     assert!(apply(&mut bundle, Command::Move { seg, to_us: 5_000_000, to_track: None }, Fps::F30).is_err());
@@ -400,8 +405,7 @@ fn effect_attach_detach_round_trip() {
 }
 
 #[test]
-fn material_add_rejects_duplicates() {
-    use cutora_model::MaterialKind;
+fn material_add_rejects_duplicates() {    use cutora_model::MaterialKind;
     let mut bundle = make_bundle();
     let before = bundle.materials.len();
     apply(
@@ -413,6 +417,7 @@ fn material_add_rejects_duplicates() {
                 path: "assets/audio/b.wav".to_owned(),
                 duration_us: 1000,
                 name: "b".to_owned(),
+            ..Default::default()
             },
         },
         Fps::F30,
@@ -429,9 +434,218 @@ fn material_add_rejects_duplicates() {
                 path: "assets/audio/c.wav".to_owned(),
                 duration_us: 1000,
                 name: "c".to_owned(),
+            ..Default::default()
             },
         },
         Fps::F30
     )
     .is_err());
+}
+
+#[test]
+fn effect_attach_creates_real_stack_entry() {
+    let mut bundle = make_bundle();
+    let (_track, seg) = main_track(&mut bundle);
+    apply(
+        &mut bundle,
+        Command::EffectAttach { seg, effect_id: "chroma-key".to_owned() },
+        Fps::F30,
+    )
+    .unwrap();
+    let s = seg_at(&bundle);
+    assert_eq!(s.effects.len(), 1);
+    assert_eq!(s.effects[0].effect_id, "chroma-key");
+    assert!(s.effects[0].enabled);
+    // Unknown effect rejected (no partial mutation).
+    assert!(apply(
+        &mut bundle,
+        Command::EffectAttach { seg, effect_id: "nope-effect".to_owned() },
+        Fps::F30
+    )
+    .is_err());
+    assert_eq!(seg_at(&bundle).effects.len(), 1);
+}
+
+#[test]
+fn effect_set_validates_and_clamps() {
+    let mut bundle = make_bundle();
+    let (_track, seg) = main_track(&mut bundle);
+    let mut params = std::collections::HashMap::new();
+    params.insert("exposure".to_owned(), 99.0); // clamped to 3.0
+    params.insert("bogus".to_owned(), 1.0); // dropped
+    apply(
+        &mut bundle,
+        Command::EffectSet { seg, effect_id: "grade".to_owned(), params, enabled: true },
+        Fps::F30,
+    )
+    .unwrap();
+    let s = seg_at(&bundle);
+    assert_eq!(s.effects.len(), 1);
+    assert_eq!(s.effects[0].params.get("exposure"), Some(&3.0));
+    assert!(!s.effects[0].params.contains_key("bogus"));
+    // Unknown effect rejected.
+    assert!(apply(
+        &mut bundle,
+        Command::EffectSet {
+            seg,
+            effect_id: "nope".to_owned(),
+            params: Default::default(),
+            enabled: true,
+        },
+        Fps::F30
+    )
+    .is_err());
+}
+
+#[test]
+fn speed_aware_trim_scales_source() {
+    let mut bundle = make_bundle();
+    let (_track, seg) = main_track(&mut bundle);
+    apply(&mut bundle, Command::SetSpeed { seg, speed: 2.0 }, Fps::F30).unwrap();
+    // Head trim 2s timeline = 4s source at 2x.
+    apply(&mut bundle, Command::Trim { seg, edge: Edge::Head, to_us: 2_000_000 }, Fps::F30).unwrap();
+    let s = seg_at(&bundle);
+    assert_eq!(s.target.start, 2_000_000);
+    assert_eq!(s.target.duration, 8_000_000);
+    assert_eq!(s.source.unwrap().start, 4_000_000);
+    assert_eq!(s.source.unwrap().duration, 6_000_000);
+    // Invalid speed rejected.
+    assert!(apply(&mut bundle, Command::SetSpeed { seg, speed: 99.0 }, Fps::F30).is_err());
+}
+
+#[test]
+fn speed_aware_split_scales_source() {
+    let mut bundle = make_bundle();
+    let (_track, seg) = main_track(&mut bundle);
+    apply(&mut bundle, Command::SetSpeed { seg, speed: 2.0 }, Fps::F30).unwrap();
+    apply(&mut bundle, Command::Split { seg, at_us: 4_000_000 }, Fps::F30).unwrap();
+    assert_eq!(segs(&bundle), 2);
+    let left = &bundle.scenes[0].tracks[0].segments[0];
+    let right = &bundle.scenes[0].tracks[0].segments[1];
+    // 4s timeline left = 8s source at 2x; right 6s timeline = 12s... capped by orig 10s source scaled?
+    assert_eq!(left.target.duration, 4_000_000);
+    assert_eq!(left.source.unwrap().duration, 8_000_000);
+    assert_eq!(right.target.duration, 6_000_000);
+    assert_eq!(right.source.unwrap().start, 8_000_000);
+}
+
+#[test]
+fn split_rebases_keyframes() {
+    let mut bundle = make_bundle();
+    let (_track, seg) = main_track(&mut bundle);
+    for (at, v) in [(2_000_000, 0.2), (6_000_000, 0.6)] {
+        apply(
+            &mut bundle,
+            Command::KeyframeSet {
+                seg,
+                property: "transform.x".to_owned(),
+                at_us: at,
+                values: vec![v],
+            },
+            Fps::F30,
+        )
+        .unwrap();
+    }
+    apply(&mut bundle, Command::Split { seg, at_us: 4_000_000 }, Fps::F30).unwrap();
+    let left = &bundle.scenes[0].tracks[0].segments[0];
+    let right = &bundle.scenes[0].tracks[0].segments[1];
+    let lkf = left.keyframes.iter().find(|k| k.property == "transform.x").unwrap();
+    assert_eq!(lkf.points.len(), 1);
+    assert_eq!(lkf.points[0].at_us, 2_000_000);
+    let rkf = right.keyframes.iter().find(|k| k.property == "transform.x").unwrap();
+    assert_eq!(rkf.points.len(), 1);
+    assert_eq!(rkf.points[0].at_us, 2_000_000); // 6s - 4s rebased
+}
+
+#[test]
+fn set_transform_validates() {
+    let mut bundle = make_bundle();
+    let (_track, seg) = main_track(&mut bundle);
+    apply(
+        &mut bundle,
+        Command::SetTransform {
+            seg, x: Some(0.5), y: None, scale_x: Some(2.0), scale_y: None,
+            rotation_deg: Some(45.0), alpha: Some(0.5), flip_h: Some(true), flip_v: None,
+        },
+        Fps::F30,
+    )
+    .unwrap();
+    let s = seg_at(&bundle);
+    assert_eq!(s.transform.x, 0.5);
+    assert_eq!(s.transform.scale_x, 2.0);
+    assert_eq!(s.transform.rotation_deg, 45.0);
+    assert_eq!(s.transform.alpha, 0.5);
+    assert!(s.transform.flip_h);
+    // Bad scale rejected, alpha out of range rejected.
+    assert!(apply(
+        &mut bundle,
+        Command::SetTransform {
+            seg, x: None, y: None, scale_x: Some(-1.0), scale_y: None,
+            rotation_deg: None, alpha: None, flip_h: None, flip_v: None,
+        },
+        Fps::F30
+    )
+    .is_err());
+    assert!(apply(
+        &mut bundle,
+        Command::SetTransform {
+            seg, x: None, y: None, scale_x: None, scale_y: None,
+            rotation_deg: None, alpha: Some(5.0), flip_h: None, flip_v: None,
+        },
+        Fps::F30
+    )
+    .is_err());
+}
+
+#[test]
+fn mask_add_validates_and_clears() {
+    let mut bundle = make_bundle();
+    let (_track, seg) = main_track(&mut bundle);
+    apply(
+        &mut bundle,
+        Command::MaskAdd {
+            seg,
+            mask: cutora_model::MaskInstance {
+                shape: "circle".into(),
+                ..Default::default()
+            },
+        },
+        Fps::F30,
+    )
+    .unwrap();
+    assert_eq!(seg_at(&bundle).masks.len(), 1);
+    // Bad mask rejected.
+    assert!(apply(
+        &mut bundle,
+        Command::MaskAdd {
+            seg,
+            mask: cutora_model::MaskInstance {
+                shape: "circle".into(),
+                width: -1.0,
+                ..Default::default()
+            },
+        },
+        Fps::F30
+    )
+    .is_err());
+    apply(&mut bundle, Command::MaskClear { seg }, Fps::F30).unwrap();
+    assert!(seg_at(&bundle).masks.is_empty());
+}
+
+#[test]
+fn track_set_and_material_remove() {
+    let mut bundle = make_bundle();
+    let (track, _seg) = main_track(&mut bundle);
+    apply(
+        &mut bundle,
+        Command::TrackSet {
+            track, muted: Some(true), hidden: None, locked: None, name: Some("M".into()),
+        },
+        Fps::F30,
+    )
+    .unwrap();
+    assert!(bundle.scenes[0].tracks[0].muted);
+    apply(&mut bundle, Command::MaterialRemove { id: "m1".to_owned() }, Fps::F30).unwrap();
+    assert!(bundle.materials.is_empty());
+    assert!(apply(&mut bundle, Command::MaterialRemove { id: "m1".to_owned() }, Fps::F30).is_err());
 }
