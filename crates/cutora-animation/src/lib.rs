@@ -7,7 +7,7 @@ mod registry;
 mod resolve;
 mod interp;
 
-pub use registry::{AnimationRegistry, DEFAULT_PROPERTY_PATHS};
+pub use registry::{AnimationRegistry, default_property_paths};
 pub use resolve::{resolve_number_at_time, resolve_color_at_time, resolve_value_at_time};
 pub use interp::{lerp, lerp_color, hold, bezier};
 use crate::resolve::values_to_color;

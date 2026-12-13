@@ -33,6 +33,17 @@ impl AnimationRegistry {
     pub fn get(&self, path: &str) -> Option<&PropertyPath> {
         self.paths.get(path)
     }
+
+    /// Registry pre-loaded with [`default_property_paths`] (all V1 keyframable
+    /// properties with their fallback defaults).
+    #[must_use]
+    pub fn with_defaults() -> Self {
+        let mut reg = Self::new();
+        for p in default_property_paths() {
+            reg.paths.insert(p.path.clone(), p);
+        }
+        reg
+    }
 }
 
 /// Default property paths ported from classic `ANIMATION_PROPERTY_PATHS`.
@@ -89,4 +100,3 @@ pub fn default_property_paths() -> Vec<PropertyPath> {
     ]
 }
 
-pub const DEFAULT_PROPERTY_PATHS: &[PropertyPath] = &[];

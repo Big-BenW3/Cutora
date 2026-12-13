@@ -1,9 +1,25 @@
 //! Headless integration tests for cutora-animation: registry + resolve at time.
 
-use cutora_animation::{resolve_property, AnimationRegistry, ResolvedValue};
+use cutora_animation::{default_property_paths, resolve_property, AnimationRegistry, ResolvedValue};
 use cutora_model::keyframe::KeyframePoint;
 use cutora_params::{ChannelEasingMode, ChannelValueKind};
 use cutora_time::MediaTime;
+
+#[test]
+fn with_defaults_registers_all_v1_properties() {
+    let registry = AnimationRegistry::with_defaults();
+    assert_eq!(default_property_paths().len(), 8);
+    // Fallback defaults match the compositor contract (identity transform).
+    let x = registry.get("transform.x").unwrap();
+    assert!(matches!(x.default, ResolvedValue::Number(n) if n == 0.0));
+    let alpha = registry.get("alpha").unwrap();
+    assert!(matches!(alpha.default, ResolvedValue::Number(n) if n == 1.0));
+    let volume = registry.get("volume").unwrap();
+    assert!(matches!(volume.default, ResolvedValue::Number(n) if n == 1.0));
+    // Empty keyframes resolve to the registered default.
+    let v = resolve_property(&registry, "alpha", &[], MediaTime(0));
+    assert!(matches!(v, ResolvedValue::Number(n) if n == 1.0));
+}
 
 #[test]
 fn registry_add_and_get() {

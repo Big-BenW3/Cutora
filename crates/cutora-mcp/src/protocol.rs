@@ -112,8 +112,8 @@ impl McpError {
             McpError::Internal(m) => (m.clone(), "retry once; then report with the failing tool + args".to_owned(), serde_json::Value::Null),
         };
         let mut data = serde_json::json!({"fix": fix});
-        if !extra.is_null() {
-            for (k, v) in extra.as_object().unwrap().iter() {
+        if let Some(obj) = extra.as_object() {
+            for (k, v) in obj.iter() {
                 data[k] = v.clone();
             }
         }
@@ -155,7 +155,6 @@ pub fn read_message(
         McpError::Parse("missing Content-Length header (fix: frame messages LSP-style)".to_owned())
     })?;
     let mut buf = vec![0u8; len];
-    use std::io::Read;
     reader.read_exact(&mut buf).map_err(|e| {
         McpError::Parse(format!("body read failed: {e} (fix: reconnect stdio)"))
     })?;

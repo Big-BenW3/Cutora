@@ -3,7 +3,7 @@
 //! One process = one job folder = one session. The desktop watches the same
 //! folder, so AI edits appear live and undo with one click.
 
-use std::io::{BufRead, BufReader, Write};
+use std::io::{BufReader, Write};
 
 use crate::protocol::{encode_message, read_message, JsonRpcRequest, JsonRpcResponse, McpError, MCP_VERSION};
 use crate::session::McpSession;

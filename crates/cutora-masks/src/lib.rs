@@ -115,10 +115,10 @@ pub fn sdf(shape: MaskShape, x: f32, y: f32, config: &MaskConfig) -> f32 {
             let ay = qy.max(0.0);
             (ax * ax + ay * ay).sqrt() + qx.max(qy).min(0.0) - r
         }
-        MaskShape::Linear => (dx - dy).abs() * 0.7071068 - 0.5,
+        MaskShape::Linear => (dx - dy).abs() * std::f32::consts::FRAC_1_SQRT_2 - 0.5,
         MaskShape::Mirror => {
-            let d1 = (dx - dy).abs() * 0.7071068 - 0.5;
-            let d2 = (dx + dy).abs() * 0.7071068 - 0.5;
+            let d1 = (dx - dy).abs() * std::f32::consts::FRAC_1_SQRT_2 - 0.5;
+            let d2 = (dx + dy).abs() * std::f32::consts::FRAC_1_SQRT_2 - 0.5;
             d1.min(d2)
         }
         MaskShape::Heart => {
