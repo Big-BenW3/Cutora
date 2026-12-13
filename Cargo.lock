@@ -1522,6 +1522,7 @@ dependencies = [
  "cutora-persist",
  "cutora-time",
  "gpui",
+ "tokio",
  "tracing",
 ]
 
