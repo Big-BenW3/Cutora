@@ -113,6 +113,7 @@ pub fn new_job(
                 name: "MAIN".to_owned(),
                 ..Default::default()
             }],
+            ..Default::default()
         }],
         materials: Vec::new(),
     };

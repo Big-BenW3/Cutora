@@ -146,6 +146,42 @@ pub fn action_list() -> Vec<ActionDef> {
             shortcuts: vec![],
         },
         ActionDef {
+            name: "set-group".to_owned(),
+            desc: "Set a clip's multicam group".to_owned(),
+            category: "timeline".to_owned(),
+            shortcuts: vec![],
+        },
+        ActionDef {
+            name: "multicam-create".to_owned(),
+            desc: "Create an empty multicam group".to_owned(),
+            category: "timeline".to_owned(),
+            shortcuts: vec![],
+        },
+        ActionDef {
+            name: "multicam-add-angle".to_owned(),
+            desc: "Add a camera angle to a group".to_owned(),
+            category: "timeline".to_owned(),
+            shortcuts: vec![],
+        },
+        ActionDef {
+            name: "multicam-switch".to_owned(),
+            desc: "Program a multicam angle switch".to_owned(),
+            category: "timeline".to_owned(),
+            shortcuts: vec![],
+        },
+        ActionDef {
+            name: "multicam-set-offset".to_owned(),
+            desc: "Set a multicam angle sync offset".to_owned(),
+            category: "timeline".to_owned(),
+            shortcuts: vec![],
+        },
+        ActionDef {
+            name: "clip-set-group".to_owned(),
+            desc: "Link a clip to a multicam group".to_owned(),
+            category: "timeline".to_owned(),
+            shortcuts: vec![],
+        },
+        ActionDef {
             name: "keyframe-set".to_owned(),
             desc: "Set one keyframe point".to_owned(),
             category: "animation".to_owned(),

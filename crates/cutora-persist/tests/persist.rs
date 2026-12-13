@@ -49,6 +49,7 @@ fn make_bundle() -> ProjectBundle {
                 locked: false,
                 id: TrackId::new(),
             }],
+            ..Default::default()
         }],
         materials: vec![Material {
             id: "m1".to_owned(),
@@ -267,6 +268,55 @@ fn validate_checks_transitions() {
         duration_us: 0,
     });
     assert!(format!("{:?}", validate_bundle(&bundle).unwrap_err()).contains("bad transition"));
+}
+
+#[test]
+fn validate_checks_multicam() {
+    use cutora_model::{CamAngle, MultiCamGroup, SwitchPoint};
+    // Clean bundle with no groups passes.
+    validate_bundle(&make_bundle()).unwrap();
+    // Valid group: two angles + switch.
+    let mut bundle = make_bundle();
+    bundle.scenes[0].multicam.push(MultiCamGroup {
+        id: "g1".into(),
+        name: "G".into(),
+        angles: vec![
+            CamAngle { index: 0, name: "wide".into(), material_id: "m1".into(), offset_us: 0 },
+            CamAngle { index: 1, name: "close".into(), material_id: "m1".into(), offset_us: 0 },
+        ],
+        switches: vec![SwitchPoint { at_us: 0, angle: 0 }, SwitchPoint { at_us: 1_000_000, angle: 1 }],
+    });
+    validate_bundle(&bundle).unwrap();
+    // Duplicate group id rejected.
+    let mut dup = bundle.clone();
+    dup.scenes[0].multicam.push(MultiCamGroup {
+        id: "g1".into(),
+        name: "G2".into(),
+        ..Default::default()
+    });
+    assert!(format!("{:?}", validate_bundle(&dup).unwrap_err()).contains("duplicate multicam"));
+    // Duplicate angle index rejected.
+    let mut dup_angle = bundle.clone();
+    dup_angle.scenes[0].multicam[0].angles.push(CamAngle {
+        index: 1,
+        name: "dup".into(),
+        material_id: "m1".into(),
+        offset_us: 0,
+    });
+    assert!(format!("{:?}", validate_bundle(&dup_angle).unwrap_err()).contains("duplicate angle"));
+    // Missing angle material rejected.
+    let mut bad_mat = bundle.clone();
+    bad_mat.scenes[0].multicam[0].angles[0].material_id = "nope".into();
+    assert!(format!("{:?}", validate_bundle(&bad_mat).unwrap_err()).contains("missing material"));
+    // Unknown switch angle rejected.
+    let mut bad_sw = bundle.clone();
+    bad_sw.scenes[0].multicam[0].switches.push(SwitchPoint { at_us: 2_000_000, angle: 9 });
+    assert!(format!("{:?}", validate_bundle(&bad_sw).unwrap_err()).contains("unknown angle"));
+    // Segment referencing missing group rejected (only on multicam lanes).
+    let mut bad_ref = bundle.clone();
+    bad_ref.scenes[0].tracks[0].track_type = TrackType::MultiCam;
+    bad_ref.scenes[0].tracks[0].segments[0].group_id = "nope".into();
+    assert!(format!("{:?}", validate_bundle(&bad_ref).unwrap_err()).contains("missing multicam group"));
 }
 
 #[test]

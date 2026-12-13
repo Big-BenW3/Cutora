@@ -68,9 +68,21 @@ where
                 continue;
             }
             let local_us = t.as_micros() - seg.target.start;
-            let src_us = source_us_for(seg, local_us);
+            // MultiCam lanes resolve the live angle's material (+ sync offset);
+            // all other lanes use the segment's own material (missing materials
+            // fall back to placeholders downstream).
+            let (mat, src_us): (Option<&cutora_model::Material>, i64) =
+                if track.track_type == cutora_model::scene::TrackType::MultiCam {
+                    match multicam_source(bundle, scene, seg, t.as_micros(), local_us) {
+                        Some((m, s)) => (Some(m), s),
+                        None => continue,
+                    }
+                } else {
+                    let mat = bundle.materials.iter().find(|m| m.id == seg.material_id);
+                    (mat, source_us_for(seg, local_us))
+                };
             let Some((mut frame, generated_alpha)) =
-                generate_frame(bundle, track.track_type, seg, src_us, decode, canvas_w, canvas_h)
+                generate_frame(track.track_type, seg, mat, src_us, decode, canvas_w, canvas_h)
             else {
                 continue;
             };
@@ -101,6 +113,7 @@ where
                         tr,
                         local_us,
                         bundle,
+                        scene,
                         track,
                         ci,
                         decode,
@@ -145,9 +158,9 @@ fn source_us_for(seg: &Segment, local_us: i64) -> i64 {
 /// Returns `None` for audio-only lanes/materials (caller skips the node),
 /// otherwise the frame plus generated coverage alpha for text.
 fn generate_frame<F>(
-    bundle: &ProjectBundle,
     track_type: cutora_model::scene::TrackType,
     seg: &Segment,
+    mat: Option<&cutora_model::Material>,
     src_us: i64,
     decode: &F,
     canvas_w: u32,
@@ -161,7 +174,6 @@ where
     if track_type == TrackType::Audio {
         return None;
     }
-    let mat = bundle.materials.iter().find(|m| m.id == seg.material_id);
     let is_text_lane = matches!(
         track_type,
         TrackType::TextManual | TrackType::TextAuto
@@ -184,11 +196,28 @@ where
     }
 }
 
+/// Resolve a MultiCam lane segment to the live angle's material + source time.
+/// Returns `None` when the group, angle or material is missing (caller skips;
+/// persist validation flags such timelines).
+fn multicam_source<'a>(
+    bundle: &'a ProjectBundle,
+    scene: &cutora_model::scene::Scene,
+    seg: &Segment,
+    timeline_us: i64,
+    local_us: i64,
+) -> Option<(&'a cutora_model::Material, i64)> {
+    let group = scene.multicam.iter().find(|g| g.id == seg.group_id)?;
+    let angle = group.angle(group.angle_at(timeline_us))?;
+    let mat = bundle.materials.iter().find(|m| m.id == angle.material_id)?;
+    Some((mat, source_us_for(seg, local_us) + angle.offset_us))
+}
+
 /// Process a neighbour tail frame through its own effect + mask stacks.
 /// Returns the frame, the segment (for transform/alpha eval) and its coverage
 /// mask (`None` = fully opaque).
 fn neighbour_tail_frame<F, L>(
     bundle: &ProjectBundle,
+    scene: &cutora_model::scene::Scene,
     track: &cutora_model::scene::Track,
     neighbour: &Segment,
     decode: &F,
@@ -205,11 +234,18 @@ where
     }
     // Last frame of the neighbour (one microsecond before its end).
     let tail_local = (neighbour.target.duration - 1).max(0);
-    let src_us = source_us_for(neighbour, tail_local);
+    let tail_timeline = neighbour.target.start + tail_local;
+    let (mat, src_us) = if track.track_type == cutora_model::scene::TrackType::MultiCam {
+        let (m, s) = multicam_source(bundle, scene, neighbour, tail_timeline, tail_local)?;
+        (Some(m), s)
+    } else {
+        let mat = bundle.materials.iter().find(|m| m.id == neighbour.material_id);
+        (mat, source_us_for(neighbour, tail_local))
+    };
     let (mut frame, gen_alpha) = generate_frame(
-        bundle,
         track.track_type,
         neighbour,
+        mat,
         src_us,
         decode,
         canvas_w,
@@ -239,6 +275,7 @@ fn apply_transition<F, L>(
     tr: &cutora_model::TransitionSpec,
     local_us: i64,
     bundle: &ProjectBundle,
+    scene: &cutora_model::scene::Scene,
     track: &cutora_model::scene::Track,
     ci: usize,
     decode: &F,
@@ -277,7 +314,7 @@ fn apply_transition<F, L>(
             });
             let Some(neighbour) = neighbour else { return };
             let Some((nframe, nseg, nmask)) =
-                neighbour_tail_frame(bundle, track, neighbour, decode, lut, canvas_w, canvas_h)
+                neighbour_tail_frame(bundle, scene, track, neighbour, decode, lut, canvas_w, canvas_h)
             else {
                 return;
             };
@@ -477,6 +514,7 @@ mod tests {
                 segments: vec![seg],
                 ..Default::default()
             }],
+            ..Default::default()
         });
         b
     }
@@ -588,6 +626,7 @@ mod tests {
                 segments: segs,
                 ..Default::default()
             }],
+            ..Default::default()
         });
         b
     }
@@ -668,5 +707,87 @@ mod tests {
         assert_eq!(nodes.len(), 1);
         let rgba = crate::compose_frame(&nodes, 8, 4).unwrap();
         assert_eq!(&rgba[0..3], &[255, 0, 0]);
+    }
+
+    fn multicam_bundle() -> ProjectBundle {
+        use cutora_model::{CamAngle, MultiCamGroup, SwitchPoint};
+        let mut b = ProjectBundle::default();
+        b.project.canvas.width = 8;
+        b.project.canvas.height = 4;
+        for (id, rgb) in [("red", [255u8, 0, 0]), ("blue", [0u8, 0, 255])] {
+            let _ = rgb;
+            b.materials.push(cutora_model::Material {
+                id: id.into(),
+                kind: cutora_model::MaterialKind::Video,
+                path: format!("assets/video/{id}.mp4"),
+                duration_us: 2_000_000,
+                name: id.into(),
+                ..Default::default()
+            });
+        }
+        b.scenes.push(Scene {
+            id: "s1".into(),
+            name: "main".into(),
+            is_main: true,
+            tracks: vec![Track {
+                track_type: TrackType::MultiCam,
+                name: "CAM".into(),
+                segments: vec![Segment {
+                    target: TimeRange { start: 0, duration: 2_000_000 },
+                    source: Some(TimeRange { start: 0, duration: 2_000_000 }),
+                    group_id: "g1".into(),
+                    ..Default::default()
+                }],
+                ..Default::default()
+            }],
+            multicam: vec![MultiCamGroup {
+                id: "g1".into(),
+                name: "G".into(),
+                angles: vec![
+                    CamAngle { index: 0, name: "wide".into(), material_id: "red".into(), offset_us: 0 },
+                    CamAngle { index: 1, name: "close".into(), material_id: "blue".into(), offset_us: 0 },
+                ],
+                switches: vec![
+                    SwitchPoint { at_us: 0, angle: 0 },
+                    SwitchPoint { at_us: 1_000_000, angle: 1 },
+                ],
+            }],
+            ..Default::default()
+        });
+        b
+    }
+
+    fn angle_decode(seg: &Segment, mat: &cutora_model::Material, _src: i64) -> Option<Frame> {
+        // Paint by resolved material id (proves angle_at wiring).
+        let rgb = if mat.id == "red" { [255u8, 0, 0] } else { [0u8, 0, 255] };
+        let _ = seg;
+        let mut rgb24 = Vec::with_capacity(8 * 4 * 3);
+        for _ in 0..(8 * 4) {
+            rgb24.extend_from_slice(&rgb);
+        }
+        Some(Frame { width: 8, height: 4, rgb24 })
+    }
+
+    #[test]
+    fn multicam_resolves_live_angle() {
+        let b = multicam_bundle();
+        // Before switch: red.
+        let nodes = build_scene_with(&b, "s1", MediaTime(500_000), &angle_decode);
+        assert_eq!(nodes.len(), 1);
+        let rgba = crate::compose_frame(&nodes, 8, 4).unwrap();
+        assert_eq!(&rgba[0..3], &[255, 0, 0]);
+        // After switch: blue.
+        let nodes = build_scene_with(&b, "s1", MediaTime(1_500_000), &angle_decode);
+        assert_eq!(nodes.len(), 1);
+        let rgba = crate::compose_frame(&nodes, 8, 4).unwrap();
+        assert_eq!(&rgba[0..3], &[0, 0, 255]);
+    }
+
+    #[test]
+    fn multicam_missing_group_skips_node() {
+        let mut b = multicam_bundle();
+        b.scenes[0].multicam.clear();
+        let nodes = build_scene_with(&b, "s1", MediaTime(500_000), &angle_decode);
+        assert!(nodes.is_empty());
     }
 }

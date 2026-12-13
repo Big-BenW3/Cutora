@@ -91,6 +91,8 @@
     <tr><td><code>element_set_text</code></td><td><code>{clip, text?, size_px?}</code></td><td>Empty text clears; rendered with the bitmap title engine</td></tr>
     <tr><td><code>mask_add / mask_clear</code></td><td><code>{clip, shape, feather?, invert?}</code></td><td>circle|rect|linear|mirror|heart|star with feather</td></tr>
     <tr><td><code>transition_set / transition_clear</code></td><td><code>{clip, kind, duration_us}</code> / <code>{clip}</code></td><td>dissolve, wipe (4 directions), fade-black/white; validated against abutting neighbour</td></tr>
+    <tr><td><code>multicam_create / multicam_add_angle / multicam_switch / multicam_set_offset</code></td><td><code>{group_id,…}</code></td><td>groups, angles with sync offsets, programmed switches</td></tr>
+    <tr><td><code>multicam_sync / clip_set_group</code></td><td><code>{reference,target}</code> / <code>{clip,group_id}</code></td><td>audio cross-correlation offset; link clip to group</td></tr>
     <tr><td><code>captions_import</code></td><td><code>{track, srt}</code></td><td>SRT text → one clip per cue (overlap rejected, never shifted)</td></tr>
     <tr><td><code>media_remove</code></td><td><code>{id}</code></td><td>Removes the pool entry (dangling refs reported by validate)</td></tr>
     <tr><td><code>keyframe_set / keyframe_clear</code></td><td><code>{clip, property, at, value}</code></td><td>Timeline time; converted to clip-local on write</td></tr>

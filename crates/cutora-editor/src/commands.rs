@@ -224,6 +224,53 @@ pub enum Command {
         /// Text content.
         text: Option<cutora_model::TextContent>,
     },
+    /// Set a clip's multicam group (empty clears to a plain clip).
+    /// The group must exist; validation happens at dispatch.
+    SetGroup {
+        /// Clip.
+        seg: SegmentId,
+        /// Multicam group id (empty = none).
+        group_id: String,
+    },
+    /// Create an empty multicam group on the main scene.
+    MultiCamCreate {
+        /// Group id (must be unique).
+        group_id: String,
+        /// Display name.
+        name: String,
+    },
+    /// Add an angle to a multicam group (index must be unique in the group).
+    MultiCamAddAngle {
+        /// Group id.
+        group_id: String,
+        /// Angle index.
+        index: u32,
+        /// Display name.
+        name: String,
+        /// Source material id.
+        material_id: String,
+        /// Sync offset added to the mapped source time (µs).
+        offset_us: i64,
+    },
+    /// Program a switch: `angle` goes live at `at_us` (replaces any switch
+    /// at the same timestamp).
+    MultiCamSwitch {
+        /// Group id.
+        group_id: String,
+        /// Angle index (must exist in the group).
+        angle: u32,
+        /// Timeline position (µs).
+        at_us: i64,
+    },
+    /// Set an angle's sync offset (µs, added to mapped source time).
+    MultiCamSetOffset {
+        /// Group id.
+        group_id: String,
+        /// Angle index.
+        angle: u32,
+        /// New offset.
+        offset_us: i64,
+    },
     /// Set lane flags (None = leave unchanged).
     TrackSet {
         /// Lane id.

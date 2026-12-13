@@ -62,6 +62,7 @@ fn parse_lane(s: &str) -> Result<cutora_model::scene::TrackType, EditorError> {
     match s.to_lowercase().as_str() {
         "video_main" | "main" => Ok(TrackType::VideoMain),
         "video_overlay" | "overlay" => Ok(TrackType::VideoOverlay),
+        "multicam" | "multicam_program" | "cam" => Ok(TrackType::MultiCam),
         "text_manual" | "text" => Ok(TrackType::TextManual),
         "text_auto" | "captions" => Ok(TrackType::TextAuto),
         "audio" => Ok(TrackType::Audio),
@@ -287,6 +288,35 @@ fn action_to_command(
         "transition-clear" => Ok(Command::SetTransition {
             seg: parse_seg(&get_str(&args, "clip").or_else(|_| get_str(&args, "id"))?)?,
             transition: None,
+        }),
+        "set-group" => Ok(Command::SetGroup {
+            seg: parse_seg(&get_str(&args, "clip").or_else(|_| get_str(&args, "id"))?)?,
+            group_id: args.get("group_id").and_then(|v| v.as_str()).unwrap_or("").to_owned(),
+        }),
+        "multicam-create" => Ok(Command::MultiCamCreate {
+            group_id: get_str(&args, "group_id").or_else(|_| get_str(&args, "id"))?,
+            name: args.get("name").and_then(|v| v.as_str()).unwrap_or("Multicam").to_owned(),
+        }),
+        "multicam-add-angle" => Ok(Command::MultiCamAddAngle {
+            group_id: get_str(&args, "group_id")?,
+            index: args.get("index").and_then(|v| v.as_u64()).unwrap_or(0) as u32,
+            name: args.get("name").and_then(|v| v.as_str()).unwrap_or("").to_owned(),
+            material_id: get_str(&args, "material_id")?,
+            offset_us: args.get("offset_us").and_then(|v| v.as_i64()).unwrap_or(0),
+        }),
+        "multicam-switch" => Ok(Command::MultiCamSwitch {
+            group_id: get_str(&args, "group_id")?,
+            angle: args.get("angle").and_then(|v| v.as_u64()).unwrap_or(0) as u32,
+            at_us: get_i64(&args, "at", fps)?,
+        }),
+        "multicam-set-offset" => Ok(Command::MultiCamSetOffset {
+            group_id: get_str(&args, "group_id")?,
+            angle: args.get("angle").and_then(|v| v.as_u64()).unwrap_or(0) as u32,
+            offset_us: args.get("offset_us").and_then(|v| v.as_i64()).unwrap_or(0),
+        }),
+        "clip-set-group" => Ok(Command::SetGroup {
+            seg: parse_seg(&get_str(&args, "clip").or_else(|_| get_str(&args, "id"))?)?,
+            group_id: args.get("group_id").and_then(|v| v.as_str()).unwrap_or("").to_owned(),
         }),
         "keyframe-set" => Ok(Command::KeyframeSet {
             seg: parse_seg(&get_str(&args, "clip").or_else(|_| get_str(&args, "id"))?)?,

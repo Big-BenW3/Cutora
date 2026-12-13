@@ -45,6 +45,7 @@ fn blank_bundle() -> ProjectBundle {
                 locked: false,
                 id: TrackId::new(),
             }],
+            ..Default::default()
         }],
         materials: vec![Material {
             id: "m1".to_owned(),
@@ -104,6 +105,7 @@ fn current_version_constant() {
 fn track_types_serialize_snake_case() {
     assert_eq!(serde_json::to_string(&TrackType::VideoMain).unwrap(), "\"video_main\"");
     assert_eq!(serde_json::to_string(&TrackType::VideoOverlay).unwrap(), "\"video_overlay\"");
+    assert_eq!(serde_json::to_string(&TrackType::MultiCam).unwrap(), "\"multi_cam\"");
     assert_eq!(serde_json::to_string(&TrackType::TextManual).unwrap(), "\"text_manual\"");
     assert_eq!(serde_json::to_string(&TrackType::TextAuto).unwrap(), "\"text_auto\"");
     assert_eq!(serde_json::to_string(&TrackType::Audio).unwrap(), "\"audio\"");

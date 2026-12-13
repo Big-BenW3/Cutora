@@ -79,6 +79,7 @@ pub fn legacy_import_str(raw: &str, path: &std::path::Path) -> Result<LegacyImpo
         name: "Main".to_owned(),
         is_main: true,
         tracks: Vec::new(),
+        ..Default::default()
     };
     if let Some(tracks) = v.get("tracks").and_then(|t| t.as_array()) {
         for (ti, t) in tracks.iter().enumerate() {

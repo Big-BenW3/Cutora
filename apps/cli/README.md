@@ -14,9 +14,16 @@ cutora delete <id> [--ripple]
 cutora keyframe-set --clip <id> --prop transform.x --at 2s --value 0.5
 cutora keyframe-clear --clip <id> --prop volume
 cutora track-add --lane text_manual --name Titles
+cutora track-add --lane multicam --name CAM
 cutora track-set <lane> --muted true
 cutora track-remove <lane>
 cutora clip-add --track <lane> --at 0s --duration 4s
+cutora clip-set-group --clip <id> --group g1
+cutora multicam-create --group g1 --name "A-cam"
+cutora multicam-add-angle --group g1 --index 0 --material <mediaId> --offset-us 0
+cutora multicam-switch --group g1 --angle 1 --at 5s
+cutora multicam-set-offset --group g1 --angle 1 --offset-us 250000
+cutora multicam-sync --reference <mediaId> --target <mediaId>
 cutora transition-add --clip <id> --kind dissolve --duration 0.5s
 cutora transition-clear --clip <id>
 cutora effect-attach --clip <id> --effect chroma-key

@@ -15,6 +15,8 @@ pub enum TrackType {
     VideoMain,
     /// Picture-in-picture.
     VideoOverlay,
+    /// Multi-camera program lane (angle segments resolve via a group).
+    MultiCam,
     /// Manual titles.
     TextManual,
     /// Auto captions.
@@ -406,6 +408,89 @@ impl Default for Track {
     }
 }
 
+/// One camera angle in a multi-camera group.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct CamAngle {
+    /// Angle index within the group (unique per group).
+    pub index: u32,
+    /// Display name (e.g. "Wide", "Close-up").
+    pub name: String,
+    /// Source material id.
+    pub material_id: String,
+    /// Sync offset added to the mapped source time (µs, from audio sync or markers).
+    pub offset_us: i64,
+}
+
+impl Default for CamAngle {
+    fn default() -> Self {
+        Self { index: 0, name: String::new(), material_id: String::new(), offset_us: 0 }
+    }
+}
+
+/// One programmed switch: from `at_us` on, `angle` is live.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct SwitchPoint {
+    /// Timeline position where the switch takes effect (µs).
+    pub at_us: i64,
+    /// Angle index that goes live.
+    pub angle: u32,
+}
+
+impl Default for SwitchPoint {
+    fn default() -> Self {
+        Self { at_us: 0, angle: 0 }
+    }
+}
+
+/// A multi-camera group: angles + programmed switches.
+/// Segments on a [`TrackType::MultiCam`] lane reference the group via
+/// `group_id`; at any playhead the active angle's material is decoded.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct MultiCamGroup {
+    /// Stable id referenced by lane segments (`group_id`).
+    pub id: String,
+    /// Display name.
+    pub name: String,
+    /// Angle definitions (index unique per group).
+    #[serde(default)]
+    pub angles: Vec<CamAngle>,
+    /// Switch points in time order.
+    #[serde(default)]
+    pub switches: Vec<SwitchPoint>,
+}
+
+impl Default for MultiCamGroup {
+    fn default() -> Self {
+        Self { id: String::new(), name: String::new(), angles: Vec::new(), switches: Vec::new() }
+    }
+}
+
+impl MultiCamGroup {
+    /// Angle live at timeline `t` (last switch at or before `t`).
+    /// Defaults to angle 0 when no switch has fired yet.
+    #[must_use]
+    pub fn angle_at(&self, t: i64) -> u32 {
+        let mut angle = 0u32;
+        for s in &self.switches {
+            if s.at_us <= t {
+                angle = s.angle;
+            } else {
+                break;
+            }
+        }
+        angle
+    }
+
+    /// Look up an angle definition by index.
+    #[must_use]
+    pub fn angle(&self, index: u32) -> Option<&CamAngle> {
+        self.angles.iter().find(|a| a.index == index)
+    }
+}
+
 /// One timeline tab.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -419,6 +504,9 @@ pub struct Scene {
     /// Lanes in draw order.
     #[serde(default)]
     pub tracks: Vec<Track>,
+    /// Multi-camera groups referenced by [`TrackType::MultiCam`] lane segments.
+    #[serde(default)]
+    pub multicam: Vec<MultiCamGroup>,
 }
 
 impl Default for Scene {
@@ -428,6 +516,7 @@ impl Default for Scene {
             name: String::new(),
             is_main: false,
             tracks: Vec::new(),
+            multicam: Vec::new(),
         }
     }
 }

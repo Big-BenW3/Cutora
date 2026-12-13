@@ -10,7 +10,7 @@ pub use ids::{SegmentId, TrackId};
 pub use keyframe::{Keyframe, KeyframePoint};
 pub use material::{Material, MaterialKind};
 pub use project::{Canvas, Project};
-pub use scene::{EffectInstance, MaskInstance, Scene, Segment, TextContent, TimeRange, Track, TrackType, Transform2D, TransitionKind, TransitionSpec};
+pub use scene::{CamAngle, EffectInstance, MaskInstance, MultiCamGroup, Scene, Segment, SwitchPoint, TextContent, TimeRange, Track, TrackType, Transform2D, TransitionKind, TransitionSpec};
 
 use serde::{Deserialize, Serialize};
 

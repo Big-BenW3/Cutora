@@ -9,7 +9,7 @@ mod timeline;
 pub use fades::{FadeCurve, apply_fades, fade_gain};
 pub use loudness::{loudness_lufs, normalize_to_lufs};
 pub use retime::{retime_target_duration, RetimeRate, PitchKeep, pitch_keep};
-pub use timeline::{AudioProvider, mix_timeline_stereo, speed_filter};
+pub use timeline::{AudioProvider, mix_timeline_stereo, speed_filter, sync_offset_samples};
 
 /// Stereo frame.
 #[derive(Debug, Clone, Copy, PartialEq)]

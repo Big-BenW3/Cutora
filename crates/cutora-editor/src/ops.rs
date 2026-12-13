@@ -684,6 +684,99 @@ pub fn apply(bundle: &mut ProjectBundle, cmd: Command, fps: Fps) -> Result<(), E
             bundle.scenes[loc.0].tracks[loc.1].segments[loc.2].text = text;
             Ok(())
         }
+        Command::SetGroup { seg, group_id } => {
+            let loc = find_seg_mut(bundle, seg).ok_or(EditorError::SegmentNotFound(seg))?;
+            if !group_id.is_empty() {
+                // The group must exist (empty clears to a plain clip).
+                let si = loc.0;
+                if !bundle.scenes[si].multicam.iter().any(|g| g.id == group_id) {
+                    return Err(EditorError::Invalid(format!(
+                        "unknown multicam group {group_id:?} (fix: create it with multicam-create first)"
+                    )));
+                }
+            }
+            bundle.scenes[loc.0].tracks[loc.1].segments[loc.2].group_id = group_id;
+            Ok(())
+        }
+        Command::MultiCamCreate { group_id, name } => {
+            let si = main_scene_idx(bundle)
+                .ok_or_else(|| EditorError::Invalid("no scenes in project".to_owned()))?;
+            if bundle.scenes[si].multicam.iter().any(|g| g.id == group_id) {
+                return Err(EditorError::Invalid(format!(
+                    "multicam group {group_id:?} already exists"
+                )));
+            }
+            bundle.scenes[si].multicam.push(cutora_model::MultiCamGroup {
+                id: group_id,
+                name,
+                angles: Vec::new(),
+                switches: Vec::new(),
+            });
+            Ok(())
+        }
+        Command::MultiCamAddAngle { group_id, index, name, material_id, offset_us } => {
+            let (si, gi) = find_group_mut(bundle, &group_id).ok_or_else(|| {
+                EditorError::Invalid(format!(
+                    "unknown multicam group {group_id:?} (fix: create it with multicam-create first)"
+                ))
+            })?;
+            let group = &mut bundle.scenes[si].multicam[gi];
+            if group.angles.iter().any(|a| a.index == index) {
+                return Err(EditorError::Invalid(format!(
+                    "angle {index} already exists in group {group_id:?}"
+                )));
+            }
+            group.angles.push(cutora_model::CamAngle {
+                index,
+                name,
+                material_id,
+                offset_us,
+            });
+            group.angles.sort_by_key(|a| a.index);
+            Ok(())
+        }
+        Command::MultiCamSwitch { group_id, angle, at_us } => {
+            let at_us = cutora_time::MediaTime(at_us).round_to_frame(fps).0;
+            if at_us < 0 {
+                return Err(EditorError::Invalid(
+                    "switch time must be >= 0 (fix: use an absolute timeline time)".to_owned(),
+                ));
+            }
+            let (si, gi) = find_group_mut(bundle, &group_id).ok_or_else(|| {
+                EditorError::Invalid(format!(
+                    "unknown multicam group {group_id:?} (fix: create it with multicam-create first)"
+                ))
+            })?;
+            let group = &mut bundle.scenes[si].multicam[gi];
+            if group.angle(angle).is_none() {
+                return Err(EditorError::Invalid(format!(
+                    "unknown angle {angle} in group {group_id:?} (fix: add it with multicam-add-angle first)"
+                )));
+            }
+            // Same timestamp replaces (one switch per instant, kept sorted).
+            if let Some(existing) = group.switches.iter_mut().find(|s| s.at_us == at_us) {
+                existing.angle = angle;
+            } else {
+                group.switches.push(cutora_model::SwitchPoint { at_us, angle });
+                group.switches.sort_by_key(|s| s.at_us);
+            }
+            Ok(())
+        }
+        Command::MultiCamSetOffset { group_id, angle, offset_us } => {
+            let (si, gi) = find_group_mut(bundle, &group_id).ok_or_else(|| {
+                EditorError::Invalid(format!(
+                    "unknown multicam group {group_id:?} (fix: create it with multicam-create first)"
+                ))
+            })?;
+            let group = &mut bundle.scenes[si].multicam[gi];
+            let a = group.angles.iter_mut().find(|a| a.index == angle).ok_or_else(|| {
+                EditorError::Invalid(format!(
+                    "unknown angle {angle} in group {group_id:?} (fix: add it with multicam-add-angle first)"
+                ))
+            })?;
+            a.offset_us = offset_us;
+            Ok(())
+        }
         Command::TrackSet { track, muted, hidden, locked, name } => {
             let loc = find_track_mut(bundle, track).ok_or(EditorError::TrackNotFound(track))?;
             let t = &mut bundle.scenes[loc.0].tracks[loc.1];
@@ -713,6 +806,24 @@ fn find_track_mut(
         }
     }
     None
+}
+
+/// Main scene index (falls back to scene 0 like track ops do).
+fn main_scene_idx(bundle: &ProjectBundle) -> Option<usize> {
+    bundle
+        .scenes
+        .iter()
+        .position(|s| s.is_main)
+        .or(if bundle.scenes.is_empty() { None } else { Some(0) })
+}
+
+/// Locate a multicam group on the main scene.
+fn find_group_mut(
+    bundle: &mut ProjectBundle,
+    group_id: &str,
+) -> Option<(usize, usize)> {
+    let si = main_scene_idx(bundle)?;
+    bundle.scenes.get(si)?.multicam.iter().position(|g| g.id == group_id).map(|gi| (si, gi))
 }
 
 fn would_overlap(

@@ -232,6 +232,12 @@ impl McpSession {
             "mask_clear" => format!("clear masks {}", seg_label("clip")),
             "transition_set" => format!("transition {} {} on {}", t("kind"), t("duration_us"), seg_label("clip")),
             "transition_clear" => format!("clear transition {}", seg_label("clip")),
+            "multicam_create" => format!("create multicam group {}", t("group_id")),
+            "multicam_add_angle" => format!("add angle {} to {}", t("index"), t("group_id")),
+            "multicam_switch" => format!("switch {} to angle {} at {}", t("group_id"), t("angle"), t("at")),
+            "multicam_set_offset" => format!("offset angle {} in {} to {}", t("angle"), t("group_id"), t("offset_us")),
+            "multicam_sync" => format!("sync {} vs {}", t("reference"), t("target")),
+            "clip_set_group" | "set_group" => format!("set group {} on {}", t("group_id"), seg_label("clip")),
             "track_set" => format!("set lane {}", t("id")),
             "media_remove" => format!("remove media {}", t("id")),
             "captions_import" => format!("import captions to lane {}", t("track")),
@@ -391,11 +397,12 @@ impl McpSession {
             }
             "track_add" => {
                 let kind = Self::get_str(&args, "type")?;
-                let track_type = match kind.as_str() {
-                    "video_main" => cutora_model::scene::TrackType::VideoMain,
-                    "video_overlay" => cutora_model::scene::TrackType::VideoOverlay,
-                    "text_manual" => cutora_model::scene::TrackType::TextManual,
-                    "text_auto" => cutora_model::scene::TrackType::TextAuto,
+                let track_type = match kind.to_lowercase().as_str() {
+                    "video_main" | "main" => cutora_model::scene::TrackType::VideoMain,
+                    "video_overlay" | "overlay" => cutora_model::scene::TrackType::VideoOverlay,
+                    "multicam" | "multicam_program" | "cam" => cutora_model::scene::TrackType::MultiCam,
+                    "text_manual" | "text" => cutora_model::scene::TrackType::TextManual,
+                    "text_auto" | "captions" => cutora_model::scene::TrackType::TextAuto,
                     "audio" => cutora_model::scene::TrackType::Audio,
                     "sticker" => cutora_model::scene::TrackType::Sticker,
                     "effect" => cutora_model::scene::TrackType::Effect,
@@ -403,7 +410,7 @@ impl McpSession {
                         return Err(McpError::InvalidParams {
                             method: "tools/call".into(),
                             message: format!("bad lane type {other:?}"),
-                            fix: "use video_main|video_overlay|text_manual|text_auto|audio|sticker|effect".into(),
+                            fix: "use video_main|video_overlay|multicam|text_manual|text_auto|audio|sticker|effect".into(),
                         })
                     }
                 };
@@ -699,6 +706,106 @@ impl McpSession {
                     dispatch(&mut self.editor, Command::SetTransition { seg: clip, transition: None })?;
                 Ok(serde_json::json!({"undo_id": undo_id}))
             }
+            "multicam_create" => {
+                let group_id = Self::get_str(&args, "group_id").or_else(|_| Self::get_str(&args, "id"))?;
+                let name = args.get("name").and_then(|v| v.as_str()).unwrap_or("Multicam").to_owned();
+                let undo_id = dispatch(&mut self.editor, Command::MultiCamCreate { group_id, name })?;
+                Ok(serde_json::json!({"undo_id": undo_id}))
+            }
+            "multicam_add_angle" => {
+                let group_id = Self::get_str(&args, "group_id")?;
+                let index = args.get("index").and_then(|v| v.as_u64()).unwrap_or(0) as u32;
+                let name = args.get("name").and_then(|v| v.as_str()).unwrap_or("").to_owned();
+                let material_id = Self::get_str(&args, "material_id")?;
+                let offset_us = args.get("offset_us").and_then(|v| v.as_i64()).unwrap_or(0);
+                let undo_id = dispatch(
+                    &mut self.editor,
+                    Command::MultiCamAddAngle { group_id, index, name, material_id, offset_us },
+                )?;
+                Ok(serde_json::json!({"undo_id": undo_id}))
+            }
+            "multicam_switch" => {
+                let group_id = Self::get_str(&args, "group_id")?;
+                let angle = args.get("angle").and_then(|v| v.as_u64()).unwrap_or(0) as u32;
+                let at_us = args
+                    .get("at_us")
+                    .and_then(|v| v.as_i64())
+                    .or_else(|| args.get("at").and_then(|v| self.parse_time(v).ok()))
+                    .ok_or_else(|| McpError::InvalidParams {
+                        method: "tools/call".into(),
+                        message: "missing arg \"at_us\" (or \"at\" like \"2s\")".into(),
+                        fix: "pass {\"at_us\": 2000000}".into(),
+                    })?;
+                let undo_id =
+                    dispatch(&mut self.editor, Command::MultiCamSwitch { group_id, angle, at_us })?;
+                Ok(serde_json::json!({"undo_id": undo_id}))
+            }
+            "multicam_set_offset" => {
+                let group_id = Self::get_str(&args, "group_id")?;
+                let angle = args.get("angle").and_then(|v| v.as_u64()).unwrap_or(0) as u32;
+                let offset_us = args.get("offset_us").and_then(|v| v.as_i64()).ok_or_else(|| {
+                    McpError::InvalidParams {
+                        method: "tools/call".into(),
+                        message: "missing integer arg \"offset_us\"".into(),
+                        fix: "pass {\"offset_us\": 250000}".into(),
+                    }
+                })?;
+                let undo_id = dispatch(
+                    &mut self.editor,
+                    Command::MultiCamSetOffset { group_id, angle, offset_us },
+                )?;
+                Ok(serde_json::json!({"undo_id": undo_id}))
+            }
+            "multicam_sync" => {
+                let ref_id = Self::get_str(&args, "reference").or_else(|_| Self::get_str(&args, "ref_id"))?;
+                let tgt_id = Self::get_str(&args, "target").or_else(|_| Self::get_str(&args, "target_id"))?;
+                let max_lag_us = args.get("max_lag_us").and_then(|v| v.as_i64()).unwrap_or(2_000_000);
+                let bundle = self.editor.bundle().clone();
+                let find_path = |id: &str| -> Result<std::path::PathBuf, McpError> {
+                    let m = bundle.materials.iter().find(|m| m.id == id).ok_or_else(|| {
+                        McpError::InvalidParams {
+                            method: "tools/call".into(),
+                            message: format!("unknown material {id:?}"),
+                            fix: "call media_list for valid ids".into(),
+                        }
+                    })?;
+                    let p = self.dir.join(&m.path);
+                    if !p.exists() {
+                        return Err(McpError::InvalidParams {
+                            method: "tools/call".into(),
+                            message: format!("media file missing: {}", p.display()),
+                            fix: "re-import the file".into(),
+                        });
+                    }
+                    Ok(p)
+                };
+                let ref_path = find_path(&ref_id)?;
+                let tgt_path = find_path(&tgt_id)?;
+                let bins = cutora_media::FfmpegBins::resolve().map_err(|e| McpError::ToolFailed {
+                    tool: "multicam_sync".into(),
+                    message: format!("ffmpeg missing: {e}"),
+                    fix: "install ffmpeg".into(),
+                })?;
+                let decode_mono = |p: &std::path::Path| -> Result<Vec<f32>, McpError> {
+                    cutora_media::audio_f32(&bins, p, 0, 30_000_000, None, 8000)
+                        .map(|s| s.chunks_exact(2).map(|c| (c[0] + c[1]) / 2.0).collect())
+                        .map_err(|e| McpError::ToolFailed {
+                            tool: "multicam_sync".into(),
+                            message: format!("audio decode failed: {e}"),
+                            fix: "check the file has audio".into(),
+                        })
+                };
+                let a = decode_mono(&ref_path)?;
+                let b = decode_mono(&tgt_path)?;
+                let off = cutora_audio::sync_offset_samples(&a, &b, 8000, max_lag_us);
+                Ok(serde_json::json!({"offset_us": off}))
+            }
+            "clip_set_group" | "set_group" => {
+                let clip = Self::parse_seg(&Self::get_str(&args, "clip").or_else(|_| Self::get_str(&args, "id"))?)?;
+                let group_id = args.get("group_id").and_then(|v| v.as_str()).unwrap_or("").to_owned();
+                let undo_id = dispatch(&mut self.editor, Command::SetGroup { seg: clip, group_id })?;
+                Ok(serde_json::json!({"undo_id": undo_id}))
+            }
             "track_set" => {
                 let track = Self::parse_track(&Self::get_str(&args, "id")?)?;
                 let opt_bool = |k: &str| args.get(k).and_then(|v| v.as_bool());
@@ -882,6 +989,7 @@ impl McpSession {
                         serde_json::json!({
                             "id": s.id.to_string(),
                             "material_id": s.material_id,
+                            "group_id": s.group_id,
                             "start_us": s.target.start,
                             "duration_us": s.target.duration,
                         })
@@ -889,7 +997,7 @@ impl McpSession {
                 })
             })
             .collect();
-        serde_json::json!({"scene": scene.id, "tracks": tracks, "duration_us": bundle.project.duration_us})
+        serde_json::json!({"scene": scene.id, "tracks": tracks, "multicam": scene.multicam, "duration_us": bundle.project.duration_us})
     }
 
     fn element_get(&self, args: &serde_json::Value) -> Result<serde_json::Value, McpError> {
@@ -913,6 +1021,7 @@ impl McpSession {
                         "speed": s.speed,
                         "reverse": s.reverse,
                         "optical_flow": s.optical_flow,
+                        "group_id": s.group_id,
                         "effects": s.effects,
                         "masks": s.masks,
                         "text": s.text,
@@ -1470,6 +1579,7 @@ mod tests {
                     locked: false,
                     id: cutora_model::ids::TrackId::new(),
                 }],
+                ..Default::default()
             }],
             materials: vec![cutora_model::Material {
                 id: "m1".to_owned(),
@@ -1690,5 +1800,47 @@ mod tests {
             .call_tool("transition_set", serde_json::json!({"clip": seg, "kind": "swirl"}))
             .unwrap_err();
         assert!(format!("{err}").contains("unknown transition kind"));
+    }
+
+    #[test]
+    fn multicam_tools_gate_and_validate() {
+        let mut s = test_session(true);
+        let seg = s.bundle().scenes[0].tracks[0].segments[0].id.to_string();
+        for (tool, args) in [
+            ("multicam_create", serde_json::json!({"group_id": "g1", "name": "G"})),
+            (
+                "multicam_add_angle",
+                serde_json::json!({"group_id": "g1", "index": 0, "material_id": "m1"}),
+            ),
+            ("multicam_switch", serde_json::json!({"group_id": "g1", "angle": 0, "at_us": 1000})),
+            (
+                "multicam_set_offset",
+                serde_json::json!({"group_id": "g1", "angle": 0, "offset_us": 100}),
+            ),
+            ("clip_set_group", serde_json::json!({"clip": seg, "group_id": "g1"})),
+        ] {
+            let err = s.call_tool(tool, args.clone()).unwrap_err();
+            assert_eq!(err.to_rpc().code, 4001, "{tool}");
+            let token = err.to_rpc().data["confirm_token"].as_str().unwrap().to_owned();
+            assert_eq!(s.pending.get(&token).unwrap().args, args);
+        }
+        // Nothing mutated while gated.
+        assert!(s.bundle().scenes[0].multicam.is_empty());
+        // Ungated: track_add accepts multicam lane type (gated path already
+        // proven; here validate the type mapping without disk writes by
+        // checking the error for a bad type instead).
+        let mut u = test_session(false);
+        let err = u
+            .call_tool("track_add", serde_json::json!({"type": "nope", "name": "X"}))
+            .unwrap_err();
+        assert!(format!("{err}").contains("bad lane type"));
+        // Unknown multicam group rejected before dispatch.
+        let err = u
+            .call_tool(
+                "multicam_add_angle",
+                serde_json::json!({"group_id": "nope", "index": 0, "material_id": "m1"}),
+            )
+            .unwrap_err();
+        assert!(format!("{err}").contains("unknown multicam group"));
     }
 }

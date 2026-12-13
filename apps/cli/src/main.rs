@@ -90,6 +90,42 @@ enum Cmd {
     },
     /// Clear a clip's head transition (hard cut).
     TransitionClear { #[arg(long)] clip: String },
+    /// Create an empty multicam group.
+    MulticamCreate {
+        #[arg(long)] group: String,
+        #[arg(long, default_value = "Multicam")] name: String,
+    },
+    /// Add a camera angle to a group.
+    MulticamAddAngle {
+        #[arg(long)] group: String,
+        #[arg(long, default_value_t = 0)] index: u32,
+        #[arg(long, default_value = "")] name: String,
+        #[arg(long)] material: String,
+        #[arg(long, default_value_t = 0)] offset_us: i64,
+    },
+    /// Program a multicam switch (angle goes live at time).
+    MulticamSwitch {
+        #[arg(long)] group: String,
+        #[arg(long)] angle: u32,
+        #[arg(long)] at: String,
+    },
+    /// Set an angle's sync offset (us).
+    MulticamSetOffset {
+        #[arg(long)] group: String,
+        #[arg(long)] angle: u32,
+        #[arg(long)] offset_us: i64,
+    },
+    /// Sync two materials by audio correlation, print offset_us to add to target.
+    MulticamSync {
+        #[arg(long)] reference: String,
+        #[arg(long)] target: String,
+        #[arg(long, default_value_t = 2000000)] max_lag_us: i64,
+    },
+    /// Link a clip to a multicam group (empty clears).
+    ClipSetGroup {
+        #[arg(long)] clip: String,
+        #[arg(long, default_value = "")] group: String,
+    },
     /// Attach a named effect (e.g. chroma-key, background-blur, grade).
     EffectAttach {
         #[arg(long)] clip: String,
@@ -241,12 +277,13 @@ fn parse_lane_type(s: &str) -> Result<cutora_model::scene::TrackType, (i32, Stri
     match s.to_lowercase().as_str() {
         "video_main" | "main" => Ok(TrackType::VideoMain),
         "video_overlay" | "overlay" => Ok(TrackType::VideoOverlay),
+        "multicam" | "multicam_program" | "cam" => Ok(TrackType::MultiCam),
         "text_manual" | "text" => Ok(TrackType::TextManual),
         "text_auto" | "captions" => Ok(TrackType::TextAuto),
         "audio" => Ok(TrackType::Audio),
         "sticker" => Ok(TrackType::Sticker),
         "effect" => Ok(TrackType::Effect),
-        _ => Err((2, "bad lane type (fix: video_main|video_overlay|text_manual|text_auto|audio|sticker|effect)".to_owned())),
+        _ => Err((2, "bad lane type (fix: video_main|video_overlay|multicam|text_manual|text_auto|audio|sticker|effect)".to_owned())),
     }
 }
 
@@ -493,6 +530,75 @@ fn dispatch(cli: Cli) -> Result<(), (i32, String)> {
             ed.dispatch(cutora_editor::Command::SetTransition { seg, transition: None })
                 .map_err(|e| (4, e.to_string()))?;
             out_json(cli.json, serde_json::json!({"ok": true}), "transition cleared".to_owned());
+            Ok(())
+        }
+        Cmd::MulticamCreate { group, name } => {
+            let mut ed = cutora_editor::Editor::open(&cli.dir).map_err(|e| (4, e.to_string()))?;
+            ed.dispatch(cutora_editor::Command::MultiCamCreate { group_id: group, name })
+                .map_err(|e| (4, e.to_string()))?;
+            out_json(cli.json, serde_json::json!({"ok": true}), "multicam group created".to_owned());
+            Ok(())
+        }
+        Cmd::MulticamAddAngle { group, index, name, material, offset_us } => {
+            let mut ed = cutora_editor::Editor::open(&cli.dir).map_err(|e| (4, e.to_string()))?;
+            ed.dispatch(cutora_editor::Command::MultiCamAddAngle {
+                group_id: group,
+                index,
+                name,
+                material_id: material,
+                offset_us,
+            })
+            .map_err(|e| (4, e.to_string()))?;
+            out_json(cli.json, serde_json::json!({"ok": true}), "angle added".to_owned());
+            Ok(())
+        }
+        Cmd::MulticamSwitch { group, angle, at } => {
+            let mut ed = cutora_editor::Editor::open(&cli.dir).map_err(|e| (4, e.to_string()))?;
+            let at_us = parse_user_time(&at).map_err(|e| (2, e))?;
+            ed.dispatch(cutora_editor::Command::MultiCamSwitch { group_id: group, angle, at_us })
+                .map_err(|e| (4, e.to_string()))?;
+            out_json(cli.json, serde_json::json!({"ok": true}), "switch programmed".to_owned());
+            Ok(())
+        }
+        Cmd::MulticamSetOffset { group, angle, offset_us } => {
+            let mut ed = cutora_editor::Editor::open(&cli.dir).map_err(|e| (4, e.to_string()))?;
+            ed.dispatch(cutora_editor::Command::MultiCamSetOffset { group_id: group, angle, offset_us })
+                .map_err(|e| (4, e.to_string()))?;
+            out_json(cli.json, serde_json::json!({"ok": true}), "offset set".to_owned());
+            Ok(())
+        }
+        Cmd::MulticamSync { reference, target, max_lag_us } => {
+            let b = cutora_persist::load_bundle(&cli.dir).map_err(|e| (4, e.to_string()))?;
+            let find_path = |id: &str| -> Result<std::path::PathBuf, (i32, String)> {
+                let m = b.materials.iter().find(|m| m.id == id).ok_or((2, format!("unknown material {id:?} (fix: check media_list)")))?;
+                let p = cli.dir.join(&m.path);
+                if !p.exists() {
+                    return Err((3, format!("media file missing: {} (fix: re-import)", p.display())));
+                }
+                Ok(p)
+            };
+            let ref_path = find_path(&reference)?;
+            let tgt_path = find_path(&target)?;
+            let bins = cutora_media::FfmpegBins::resolve()
+                .map_err(|e| (4, format!("ffmpeg missing: {e} (fix: install ffmpeg)")))?;
+            // Decode mono 8k peaks for correlation (cheap, robust).
+            let decode_mono = |p: &std::path::Path| -> Result<Vec<f32>, (i32, String)> {
+                cutora_media::audio_f32(&bins, p, 0, 30_000_000, None, 8000)
+                    .map(|stereo| stereo.chunks_exact(2).map(|c| (c[0] + c[1]) / 2.0).collect())
+                    .map_err(|e| (4, format!("audio decode failed: {e}")))
+            };
+            let a = decode_mono(&ref_path)?;
+            let bb = decode_mono(&tgt_path)?;
+            let off = cutora_audio::sync_offset_samples(&a, &bb, 8000, max_lag_us);
+            out_json(cli.json, serde_json::json!({"offset_us": off}), format!("sync offset {off}us (add to target via multicam-set-offset)"));
+            Ok(())
+        }
+        Cmd::ClipSetGroup { clip, group } => {
+            let mut ed = cutora_editor::Editor::open(&cli.dir).map_err(|e| (4, e.to_string()))?;
+            let seg = parse_seg(&clip)?;
+            ed.dispatch(cutora_editor::Command::SetGroup { seg, group_id: group })
+                .map_err(|e| (4, e.to_string()))?;
+            out_json(cli.json, serde_json::json!({"ok": true}), "group set".to_owned());
             Ok(())
         }
         Cmd::EffectAttach { clip, effect } => {
@@ -1081,6 +1187,8 @@ mod tests {
         use cutora_model::scene::TrackType;
         assert_eq!(parse_lane_type("main").unwrap(), TrackType::VideoMain);
         assert_eq!(parse_lane_type("video_overlay").unwrap(), TrackType::VideoOverlay);
+        assert_eq!(parse_lane_type("multicam").unwrap(), TrackType::MultiCam);
+        assert_eq!(parse_lane_type("cam").unwrap(), TrackType::MultiCam);
         assert_eq!(parse_lane_type("captions").unwrap(), TrackType::TextAuto);
         assert_eq!(parse_lane_type("audio").unwrap(), TrackType::Audio);
         assert!(parse_lane_type("nope").is_err());

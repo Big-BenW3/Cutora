@@ -46,6 +46,7 @@ fn make_bundle() -> ProjectBundle {
                 locked: false,
                 id: TrackId::new(),
             }],
+            ..Default::default()
         }],
         materials: vec![Material {
             id: "m1".to_owned(),
@@ -878,4 +879,137 @@ fn move_breaking_abutment_rejects_and_restores() {
     let before = bundle.clone();
     assert!(apply(&mut bundle, Command::Move { seg: right, to_us: 20_000_000, to_track: None }, Fps::F30).is_err());
     assert_eq!(bundle, before);
+}
+
+#[test]
+fn multicam_create_add_switch_round_trip() {
+    let mut bundle = make_bundle();
+    apply(&mut bundle, Command::MultiCamCreate { group_id: "g1".into(), name: "G".into() }, Fps::F30).unwrap();
+    // Duplicate group rejected.
+    assert!(apply(&mut bundle, Command::MultiCamCreate { group_id: "g1".into(), name: "G2".into() }, Fps::F30).is_err());
+    // Unknown group rejected.
+    assert!(apply(
+        &mut bundle,
+        Command::MultiCamAddAngle {
+            group_id: "nope".into(),
+            index: 0,
+            name: "wide".into(),
+            material_id: "m1".into(),
+            offset_us: 0,
+        },
+        Fps::F30
+    )
+    .is_err());
+    apply(
+        &mut bundle,
+        Command::MultiCamAddAngle {
+            group_id: "g1".into(),
+            index: 0,
+            name: "wide".into(),
+            material_id: "m1".into(),
+            offset_us: 0,
+        },
+        Fps::F30,
+    )
+    .unwrap();
+    // Duplicate angle index rejected.
+    assert!(apply(
+        &mut bundle,
+        Command::MultiCamAddAngle {
+            group_id: "g1".into(),
+            index: 0,
+            name: "dup".into(),
+            material_id: "m1".into(),
+            offset_us: 0,
+        },
+        Fps::F30
+    )
+    .is_err());
+    apply(
+        &mut bundle,
+        Command::MultiCamAddAngle {
+            group_id: "g1".into(),
+            index: 1,
+            name: "close".into(),
+            material_id: "m1".into(),
+            offset_us: 250_000,
+        },
+        Fps::F30,
+    )
+    .unwrap();
+    // Unknown angle rejected.
+    assert!(apply(
+        &mut bundle,
+        Command::MultiCamSwitch { group_id: "g1".into(), angle: 9, at_us: 1_000_000 },
+        Fps::F30
+    )
+    .is_err());
+    apply(&mut bundle, Command::MultiCamSwitch { group_id: "g1".into(), angle: 1, at_us: 2_000_000 }, Fps::F30).unwrap();
+    apply(&mut bundle, Command::MultiCamSwitch { group_id: "g1".into(), angle: 0, at_us: 0 }, Fps::F30).unwrap();
+    // Same timestamp replaces instead of duplicating, kept sorted.
+    apply(&mut bundle, Command::MultiCamSwitch { group_id: "g1".into(), angle: 1, at_us: 0 }, Fps::F30).unwrap();
+    let g = bundle.scenes[0].multicam.iter().find(|g| g.id == "g1").unwrap();
+    assert_eq!(g.switches.len(), 2);
+    assert_eq!(g.switches[0], cutora_model::SwitchPoint { at_us: 0, angle: 1 });
+    assert_eq!(g.switches[1], cutora_model::SwitchPoint { at_us: 2_000_000, angle: 1 });
+    assert_eq!(g.angle_at(1_500_000), 1);
+    assert_eq!(g.angle_at(3_000_000), 1);
+    // Switch before any cue falls back to angle 0.
+    let mut bundle2 = make_bundle();
+    apply(&mut bundle2, Command::MultiCamCreate { group_id: "g1".into(), name: "G".into() }, Fps::F30).unwrap();
+    let g2 = bundle2.scenes[0].multicam.iter().find(|g| g.id == "g1").unwrap();
+    assert_eq!(g2.angle_at(99_000_000), 0);
+}
+
+#[test]
+fn set_group_links_and_clears() {
+    let mut bundle = make_bundle();
+    let (_track, seg) = main_track(&mut bundle);
+    // Unknown group rejected, bundle untouched.
+    let before = bundle.clone();
+    assert!(apply(&mut bundle, Command::SetGroup { seg, group_id: "nope".into() }, Fps::F30).is_err());
+    assert_eq!(bundle, before);
+    apply(&mut bundle, Command::MultiCamCreate { group_id: "g1".into(), name: "G".into() }, Fps::F30).unwrap();
+    apply(&mut bundle, Command::SetGroup { seg, group_id: "g1".into() }, Fps::F30).unwrap();
+    assert_eq!(seg_at(&bundle).group_id, "g1");
+    apply(&mut bundle, Command::SetGroup { seg, group_id: String::new() }, Fps::F30).unwrap();
+    assert!(seg_at(&bundle).group_id.is_empty());
+}
+
+#[test]
+fn multicam_set_offset_updates_angle() {
+    let mut bundle = make_bundle();
+    apply(&mut bundle, Command::MultiCamCreate { group_id: "g1".into(), name: "G".into() }, Fps::F30).unwrap();
+    apply(
+        &mut bundle,
+        Command::MultiCamAddAngle {
+            group_id: "g1".into(),
+            index: 0,
+            name: "wide".into(),
+            material_id: "m1".into(),
+            offset_us: 0,
+        },
+        Fps::F30,
+    )
+    .unwrap();
+    apply(
+        &mut bundle,
+        Command::MultiCamSetOffset { group_id: "g1".into(), angle: 0, offset_us: 12345 },
+        Fps::F30,
+    )
+    .unwrap();
+    let g = bundle.scenes[0].multicam.iter().find(|g| g.id == "g1").unwrap();
+    assert_eq!(g.angles[0].offset_us, 12345);
+    assert!(apply(
+        &mut bundle,
+        Command::MultiCamSetOffset { group_id: "g1".into(), angle: 9, offset_us: 0 },
+        Fps::F30
+    )
+    .is_err());
+    assert!(apply(
+        &mut bundle,
+        Command::MultiCamSetOffset { group_id: "nope".into(), angle: 0, offset_us: 0 },
+        Fps::F30
+    )
+    .is_err());
 }

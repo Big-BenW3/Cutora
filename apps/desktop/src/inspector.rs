@@ -33,6 +33,9 @@ pub fn sections_for(track: TrackType) -> Vec<InspectorSection> {
         TrackType::VideoMain | TrackType::VideoOverlay => {
             vec![InspectorSection::Video, InspectorSection::Effect, InspectorSection::Mask, InspectorSection::Speed]
         }
+        TrackType::MultiCam => {
+            vec![InspectorSection::Video, InspectorSection::Effect, InspectorSection::Mask, InspectorSection::Speed]
+        }
         TrackType::Audio => vec![InspectorSection::Audio],
         TrackType::TextManual | TrackType::TextAuto => {
             vec![InspectorSection::Text, InspectorSection::Effect]
@@ -160,6 +163,7 @@ mod tests {
         for lane in [
             TrackType::VideoMain,
             TrackType::VideoOverlay,
+            TrackType::MultiCam,
             TrackType::TextManual,
             TrackType::TextAuto,
             TrackType::Audio,

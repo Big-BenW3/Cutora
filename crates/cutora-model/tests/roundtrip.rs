@@ -27,6 +27,7 @@ fn bundle_round_trips() {
                 }],
                 ..Default::default()
             }],
+            ..Default::default()
         }],
         materials: vec![Material {
             id: "m1".to_owned(),
@@ -63,6 +64,37 @@ fn old_segment_json_loads_with_defaults() {
     assert_eq!(seg.fade_in_us, 0);
     assert!(!seg.optical_flow);
     assert!(seg.transition_in.is_none());
+}
+
+#[test]
+fn multicam_group_round_trips_and_angle_at() {
+    use cutora_model::{CamAngle, MultiCamGroup, SwitchPoint};
+    let g = MultiCamGroup {
+        id: "g1".into(),
+        name: "G".into(),
+        angles: vec![
+            CamAngle { index: 0, name: "wide".into(), material_id: "m1".into(), offset_us: 0 },
+            CamAngle { index: 1, name: "close".into(), material_id: "m2".into(), offset_us: 5000 },
+        ],
+        switches: vec![
+            SwitchPoint { at_us: 0, angle: 0 },
+            SwitchPoint { at_us: 1_000_000, angle: 1 },
+        ],
+    };
+    assert_eq!(g.angle_at(500_000), 0);
+    assert_eq!(g.angle_at(1_000_000), 1);
+    assert_eq!(g.angle_at(99_000_000), 1);
+    assert!(g.angle(0).is_some());
+    assert!(g.angle(9).is_none());
+    let json = serde_json::to_string(&g).expect("serialize");
+    let back: MultiCamGroup = serde_json::from_str(&json).expect("deserialize");
+    assert_eq!(g, back);
+    // Empty group defaults to angle 0.
+    assert_eq!(MultiCamGroup::default().angle_at(0), 0);
+    // Old scene JSON without multicam loads (default empty).
+    let scene_json = r#"{"id":"s1","name":"main","is_main":true,"tracks":[]}"#;
+    let scene: Scene = serde_json::from_str(scene_json).expect("old scene loads");
+    assert!(scene.multicam.is_empty());
 }
 
 #[test]

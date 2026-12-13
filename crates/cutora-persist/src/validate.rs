@@ -139,6 +139,62 @@ pub fn validate_bundle(bundle: &cutora_model::ProjectBundle) -> Result<(), Valid
                 }
             }
         }
+        // Multicam groups: unique ids, unique angle indexes, known switch
+        // angles, existing angle materials, and every referenced group exists.
+        {
+            let mut seen_groups = std::collections::HashSet::new();
+            for g in &scene.multicam {
+                if !seen_groups.insert(g.id.as_str()) {
+                    return Err(ValidationError(format!(
+                        "duplicate multicam group {}",
+                        g.id
+                    )));
+                }
+                let mut seen_angles = std::collections::HashSet::new();
+                for a in &g.angles {
+                    if !seen_angles.insert(a.index) {
+                        return Err(ValidationError(format!(
+                            "duplicate angle {} in multicam group {}",
+                            a.index, g.id
+                        )));
+                    }
+                    if !a.material_id.is_empty() && !mats.contains(a.material_id.as_str()) {
+                        return Err(ValidationError(format!(
+                            "missing material {} for multicam angle {} in group {}",
+                            a.material_id, a.index, g.id
+                        )));
+                    }
+                }
+                for s in &g.switches {
+                    if s.at_us < 0 {
+                        return Err(ValidationError(format!(
+                            "negative switch time in multicam group {}",
+                            g.id
+                        )));
+                    }
+                    if !g.angles.iter().any(|a| a.index == s.angle) {
+                        return Err(ValidationError(format!(
+                            "unknown angle {} in multicam group {} switches",
+                            s.angle, g.id
+                        )));
+                    }
+                }
+            }
+            for track in &scene.tracks {
+                if track.track_type == cutora_model::scene::TrackType::MultiCam {
+                    for seg in &track.segments {
+                        if !seg.group_id.is_empty()
+                            && !scene.multicam.iter().any(|g| g.id == seg.group_id)
+                        {
+                            return Err(ValidationError(format!(
+                                "missing multicam group {} for segment {}",
+                                seg.group_id, seg.id
+                            )));
+                        }
+                    }
+                }
+            }
+        }
     }
     Ok(())
 }

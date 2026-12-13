@@ -44,6 +44,7 @@ fn make_bundle() -> ProjectBundle {
                 locked: false,
                 id: cutora_model::ids::TrackId::new(),
             }],
+            ..Default::default()
         }],
         materials: vec![Material {
             id: "m1".to_owned(),
@@ -108,6 +109,8 @@ fn action_list_returns_catalogue() {
         "set-fade", "set-visible", "set-text",
         "effect-set", "effect-detach", "mask-add", "mask-clear",
         "transition-set", "transition-clear",
+        "set-group", "multicam-create", "multicam-add-angle", "multicam-switch",
+        "multicam-set-offset", "clip-set-group",
         "keyframe-set", "keyframe-clear",
     ] {
         assert!(names.contains(&required), "missing action {required}");
@@ -148,6 +151,12 @@ fn action_command_maps_all_catalogue_names() {
         ("mask-clear", serde_json::json!({"id": seg})),
         ("transition-set", serde_json::json!({"id": seg, "kind": "dissolve", "duration_us": 500_000})),
         ("transition-clear", serde_json::json!({"id": seg})),
+        ("set-group", serde_json::json!({"id": seg, "group_id": "g1"})),
+        ("multicam-create", serde_json::json!({"group_id": "g1", "name": "G"})),
+        ("multicam-add-angle", serde_json::json!({"group_id": "g1", "index": 0, "material_id": "m1"})),
+        ("multicam-switch", serde_json::json!({"group_id": "g1", "angle": 0, "at": 1000000})),
+        ("multicam-set-offset", serde_json::json!({"group_id": "g1", "angle": 0, "offset_us": 1000})),
+        ("clip-set-group", serde_json::json!({"id": seg, "group_id": "g1"})),
         ("keyframe-set", serde_json::json!({"id": seg, "property": "volume", "at": 0, "value": 1.0})),
         ("keyframe-clear", serde_json::json!({"id": seg, "property": "volume"})),
     ];
