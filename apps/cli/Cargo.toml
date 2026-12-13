@@ -1,0 +1,27 @@
+[package]
+name = "cutora"
+version = "0.1.0"
+edition = "2024"
+
+[[bin]]
+name = "cutora"
+path = "src/main.rs"
+
+[lints]
+workspace = true
+
+[dependencies]
+clap = { workspace = true }
+serde_json = { workspace = true }
+uuid = { workspace = true }
+cutora-time = { workspace = true }
+cutora-model = { workspace = true }
+cutora-persist = { workspace = true }
+cutora-editor = { workspace = true }
+cutora-actions = { workspace = true }
+cutora-media = { workspace = true }
+cutora-compositor = { workspace = true }
+cutora-gpu = { workspace = true }
+cutora-export = { workspace = true }
+tokio = { workspace = true }
+image = "0.25"
