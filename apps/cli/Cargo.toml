@@ -24,5 +24,6 @@ cutora-compositor = { workspace = true }
 cutora-gpu = { workspace = true }
 cutora-export = { workspace = true }
 cutora-audio = { workspace = true }
+cutora-textgfx = { workspace = true }
 tokio = { workspace = true }
 image = "0.25"

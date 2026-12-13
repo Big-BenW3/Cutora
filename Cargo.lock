@@ -1452,6 +1452,7 @@ dependencies = [
  "cutora-media",
  "cutora-model",
  "cutora-persist",
+ "cutora-textgfx",
  "cutora-time",
  "image",
  "serde_json",

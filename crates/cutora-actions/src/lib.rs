@@ -19,8 +19,17 @@ pub fn invoke(
     name: &str,
     args: serde_json::Value,
 ) -> Result<cutora_editor::commands::UndoId, EditorError> {
-    let cmd = action_to_command(name, args)?;
+    let cmd = action_command(name, args)?;
     editor.dispatch(cmd)
+}
+
+/// Map action name + args to a typed command (no disk I/O — unit-testable).
+/// Surfaces call [`invoke`]; tests call this directly.
+pub fn action_command(
+    name: &str,
+    args: serde_json::Value,
+) -> Result<Command, EditorError> {
+    action_to_command(name, args)
 }
 
 fn get_str(args: &serde_json::Value, key: &str) -> Result<String, EditorError> {
@@ -30,8 +39,7 @@ fn get_str(args: &serde_json::Value, key: &str) -> Result<String, EditorError> {
         .ok_or_else(|| EditorError::Invalid(format!("missing string arg {key}")))
 }
 
-fn get_i64(args: &serde_json::Value, key: &str, fps: cutora_time::Fps) -> Result<i64, EditorError> {
-    let v = args
+fn get_i64(args: &serde_json::Value, key: &str, fps: cutora_time::Fps) -> Result<i64, EditorError> {    let v = args
         .get(key)
         .ok_or_else(|| EditorError::Invalid(format!("missing time arg {key}")))?;
     if let Some(n) = v.as_i64() {
@@ -43,6 +51,24 @@ fn get_i64(args: &serde_json::Value, key: &str, fps: cutora_time::Fps) -> Result
             .map_err(|e| EditorError::Invalid(e.to_string()));
     }
     Err(EditorError::Invalid(format!("bad time arg {key}")))
+}
+
+fn get_f32(args: &serde_json::Value, key: &str) -> Option<f32> {
+    args.get(key).and_then(|v| v.as_f64()).map(|v| v as f32)
+}
+
+fn parse_lane(s: &str) -> Result<cutora_model::scene::TrackType, EditorError> {
+    use cutora_model::scene::TrackType;
+    match s.to_lowercase().as_str() {
+        "video_main" | "main" => Ok(TrackType::VideoMain),
+        "video_overlay" | "overlay" => Ok(TrackType::VideoOverlay),
+        "text_manual" | "text" => Ok(TrackType::TextManual),
+        "text_auto" | "captions" => Ok(TrackType::TextAuto),
+        "audio" => Ok(TrackType::Audio),
+        "sticker" => Ok(TrackType::Sticker),
+        "effect" => Ok(TrackType::Effect),
+        _ => Err(EditorError::Invalid(format!("bad lane type {s}"))),
+    }
 }
 
 fn parse_seg(s: &str) -> Result<cutora_model::SegmentId, EditorError> {
@@ -88,6 +114,129 @@ fn action_to_command(
         "delete" => Ok(Command::Delete {
             seg: parse_seg(&get_str(&args, "id")?)?,
             ripple: args.get("ripple").and_then(|v| v.as_bool()).unwrap_or(false),
+        }),
+        "clip-add" => Ok(Command::Add {
+            track: parse_track(&get_str(&args, "track")?)?,
+            seg: serde_json::from_value(args.get("seg").cloned().unwrap_or_else(|| {
+                serde_json::json!({
+                    "target": {"start": get_i64(&args, "at", fps).unwrap_or(0), "duration": get_i64(&args, "duration", fps).unwrap_or(4_000_000)},
+                    "material_id": args.get("material_id").and_then(|v| v.as_str()).unwrap_or(""),
+                })
+            }))
+            .map_err(|e| EditorError::Invalid(format!("bad seg: {e}")))?,
+        }),
+        "track-add" => Ok(Command::TrackAdd {
+            track: cutora_model::TrackId::new(),
+            track_type: parse_lane(&get_str(&args, "type").unwrap_or_else(|_| "video_overlay".to_owned()))?,
+            name: args.get("name").and_then(|v| v.as_str()).unwrap_or("Overlay").to_owned(),
+        }),
+        "track-remove" => Ok(Command::TrackRemove {
+            track: parse_track(&get_str(&args, "id")?)?,
+        }),
+        "track-set" => Ok(Command::TrackSet {
+            track: parse_track(&get_str(&args, "id")?)?,
+            muted: args.get("muted").and_then(|v| v.as_bool()),
+            hidden: args.get("hidden").and_then(|v| v.as_bool()),
+            locked: args.get("locked").and_then(|v| v.as_bool()),
+            name: args.get("name").and_then(|v| v.as_str()).map(str::to_owned),
+        }),
+        "set-transform" => Ok(Command::SetTransform {
+            seg: parse_seg(&get_str(&args, "clip").or_else(|_| get_str(&args, "id"))?)?,
+            x: get_f32(&args, "x"),
+            y: get_f32(&args, "y"),
+            scale_x: get_f32(&args, "scale_x"),
+            scale_y: get_f32(&args, "scale_y"),
+            rotation_deg: get_f32(&args, "rotation_deg"),
+            alpha: get_f32(&args, "alpha"),
+            flip_h: args.get("flip_h").and_then(|v| v.as_bool()),
+            flip_v: args.get("flip_v").and_then(|v| v.as_bool()),
+        }),
+        "set-speed" => Ok(Command::SetSpeed {
+            seg: parse_seg(&get_str(&args, "clip").or_else(|_| get_str(&args, "id"))?)?,
+            speed: get_f32(&args, "speed")
+                .ok_or_else(|| EditorError::Invalid("missing numeric arg speed".to_owned()))?,
+        }),
+        "set-reverse" => Ok(Command::SetReverse {
+            seg: parse_seg(&get_str(&args, "clip").or_else(|_| get_str(&args, "id"))?)?,
+            reverse: args.get("reverse").and_then(|v| v.as_bool()).unwrap_or(false),
+        }),
+        "set-volume" => Ok(Command::SetVolume {
+            seg: parse_seg(&get_str(&args, "clip").or_else(|_| get_str(&args, "id"))?)?,
+            volume: get_f32(&args, "volume")
+                .ok_or_else(|| EditorError::Invalid("missing numeric arg volume".to_owned()))?,
+        }),
+        "set-fade" => Ok(Command::SetFade {
+            seg: parse_seg(&get_str(&args, "clip").or_else(|_| get_str(&args, "id"))?)?,
+            fade_in_us: args.get("fade_in_us").and_then(|v| v.as_i64()),
+            fade_out_us: args.get("fade_out_us").and_then(|v| v.as_i64()),
+        }),
+        "set-visible" => Ok(Command::SetVisible {
+            seg: parse_seg(&get_str(&args, "clip").or_else(|_| get_str(&args, "id"))?)?,
+            visible: args.get("visible").and_then(|v| v.as_bool()).unwrap_or(true),
+        }),
+        "set-text" => {
+            let text = match args.get("text").and_then(|v| v.as_str()) {
+                None | Some("") => None,
+                Some(t) => Some(cutora_model::TextContent {
+                    text: t.to_owned(),
+                    size_px: args.get("size_px").and_then(|v| v.as_f64()).unwrap_or(64.0) as f32,
+                    ..Default::default()
+                }),
+            };
+            Ok(Command::SetText {
+                seg: parse_seg(&get_str(&args, "clip").or_else(|_| get_str(&args, "id"))?)?,
+                text,
+            })
+        }
+        "effect-set" | "effect-attach" => {
+            let effect_id = get_str(&args, "effect_type").or_else(|_| get_str(&args, "effect_id"))?;
+            let params = args
+                .get("params")
+                .and_then(|v| v.as_object())
+                .map(|o| {
+                    o.iter()
+                        .filter_map(|(k, v)| v.as_f64().map(|n| (k.clone(), n)))
+                        .collect::<std::collections::HashMap<String, f64>>()
+                })
+                .unwrap_or_default();
+            Ok(Command::EffectSet {
+                seg: parse_seg(&get_str(&args, "clip").or_else(|_| get_str(&args, "id"))?)?,
+                effect_id,
+                params,
+                enabled: args.get("enabled").and_then(|v| v.as_bool()).unwrap_or(true),
+            })
+        }
+        "effect-detach" => Ok(Command::EffectDetach {
+            seg: parse_seg(&get_str(&args, "clip").or_else(|_| get_str(&args, "id"))?)?,
+            effect_id: get_str(&args, "effect_id").or_else(|_| get_str(&args, "effect_type"))?,
+        }),
+        "mask-add" => {
+            let shape = args.get("shape").and_then(|v| v.as_str()).unwrap_or("rect").to_owned();
+            Ok(Command::MaskAdd {
+                seg: parse_seg(&get_str(&args, "clip").or_else(|_| get_str(&args, "id"))?)?,
+                mask: cutora_model::MaskInstance {
+                    shape,
+                    feather: args.get("feather").and_then(|v| v.as_f64()).unwrap_or(0.0) as f32,
+                    invert: args.get("invert").and_then(|v| v.as_bool()).unwrap_or(false),
+                    ..Default::default()
+                },
+            })
+        }
+        "mask-clear" => Ok(Command::MaskClear {
+            seg: parse_seg(&get_str(&args, "clip").or_else(|_| get_str(&args, "id"))?)?,
+        }),
+        "keyframe-set" => Ok(Command::KeyframeSet {
+            seg: parse_seg(&get_str(&args, "clip").or_else(|_| get_str(&args, "id"))?)?,
+            property: get_str(&args, "property")?,
+            at_us: get_i64(&args, "at", fps)?,
+            values: vec![args
+                .get("value")
+                .and_then(|v| v.as_f64())
+                .ok_or_else(|| EditorError::Invalid("missing numeric arg value".to_owned()))?],
+        }),
+        "keyframe-clear" => Ok(Command::KeyframeClear {
+            seg: parse_seg(&get_str(&args, "clip").or_else(|_| get_str(&args, "id"))?)?,
+            property: get_str(&args, "property")?,
         }),
         _ => Err(EditorError::Invalid(format!("unknown action {name}"))),
     }

@@ -60,6 +60,95 @@ enum Cmd {
     /// Undo / redo.
     Undo {},
     Redo {},
+    /// Add an empty lane.
+    TrackAdd {
+        #[arg(long, default_value = "video_overlay")] lane: String,
+        #[arg(long, default_value = "Overlay")] name: String,
+    },
+    /// Remove a lane (main lane protected).
+    TrackRemove { id: String },
+    /// Set lane flags.
+    TrackSet {
+        id: String,
+        #[arg(long)] muted: Option<bool>,
+        #[arg(long)] hidden: Option<bool>,
+        #[arg(long)] locked: Option<bool>,
+        #[arg(long)] name: Option<String>,
+    },
+    /// Append a clip to a lane.
+    ClipAdd {
+        #[arg(long)] track: String,
+        #[arg(long, default_value = "")] material_id: String,
+        #[arg(long, default_value = "0s")] at: String,
+        #[arg(long, default_value = "4s")] duration: String,
+    },
+    /// Attach a named effect (e.g. chroma-key, background-blur, grade).
+    EffectAttach {
+        #[arg(long)] clip: String,
+        #[arg(long)] effect: String,
+    },
+    /// Upsert effect params (validated + clamped). Params as JSON object.
+    EffectSet {
+        #[arg(long)] clip: String,
+        #[arg(long)] effect: String,
+        #[arg(long, default_value = "{}")] params: String,
+        #[arg(long, default_value_t = true)] enabled: bool,
+    },
+    /// Detach a named effect.
+    EffectDetach {
+        #[arg(long)] clip: String,
+        #[arg(long)] effect: String,
+    },
+    /// Set static transform (any subset).
+    Transform {
+        #[arg(long)] clip: String,
+        #[arg(long)] x: Option<f32>,
+        #[arg(long)] y: Option<f32>,
+        #[arg(long)] scale_x: Option<f32>,
+        #[arg(long)] scale_y: Option<f32>,
+        #[arg(long)] rotation: Option<f32>,
+        #[arg(long)] alpha: Option<f32>,
+        #[arg(long)] flip_h: Option<bool>,
+        #[arg(long)] flip_v: Option<bool>,
+    },
+    /// Set playback speed 0.25..4.
+    Speed { #[arg(long)] clip: String, #[arg(long)] speed: f32 },
+    /// Set reverse playback.
+    Reverse { #[arg(long)] clip: String, #[arg(long)] reverse: bool },
+    /// Set volume gain 0..4.
+    Volume { #[arg(long)] clip: String, #[arg(long)] volume: f32 },
+    /// Set fades (us).
+    Fade {
+        #[arg(long)] clip: String,
+        #[arg(long)] fade_in_us: Option<i64>,
+        #[arg(long)] fade_out_us: Option<i64>,
+    },
+    /// Show/hide a clip.
+    Visible { #[arg(long)] clip: String, #[arg(long)] visible: bool },
+    /// Set/clear text content (empty string clears).
+    Text {
+        #[arg(long)] clip: String,
+        #[arg(long, default_value = "")] text: String,
+        #[arg(long, default_value_t = 64.0)] size: f32,
+    },
+    /// Add a shape mask (circle|rect|linear|mirror|heart|star).
+    MaskAdd {
+        #[arg(long)] clip: String,
+        #[arg(long, default_value = "rect")] shape: String,
+        #[arg(long, default_value_t = 0.0)] feather: f32,
+        #[arg(long, default_value_t = false)] invert: bool,
+    },
+    /// Remove all masks from a clip.
+    MaskClear { #[arg(long)] clip: String },
+    /// Import SRT captions onto a lane (creates one clip per cue).
+    CaptionsImport { #[arg(long)] track: String, srt: PathBuf },
+    /// Remove an asset from the store-room pool.
+    MediaRemove { id: String },
+    /// Remove a keyframe property from a clip.
+    KeyframeClear {
+        #[arg(long)] clip: String,
+        #[arg(long)] prop: String,
+    },
     /// Environment + project checks.
     Doctor {},
     /// Import a timeline draft file (draft_content.json) from another editor.
@@ -120,6 +209,31 @@ fn parse_user_time(s: &str) -> Result<i64, String> {
     cutora_time::parse_time(s, cutora_time::Fps::F30)
         .map(|t| t.0)
         .map_err(|e| e.to_string())
+}
+
+fn parse_seg(id: &str) -> Result<cutora_model::SegmentId, (i32, String)> {
+    id.parse()
+        .map_err(|_| (2, "bad segment id (fix: run `list --json` for valid ids)".to_owned()))
+}
+
+fn parse_track(id: &str) -> Result<cutora_model::TrackId, (i32, String)> {
+    id.parse()
+        .map(|u| cutora_model::TrackId(u))
+        .map_err(|_| (2, "bad track id (fix: run `list --json` for valid ids)".to_owned()))
+}
+
+fn parse_lane_type(s: &str) -> Result<cutora_model::scene::TrackType, (i32, String)> {
+    use cutora_model::scene::TrackType;
+    match s.to_lowercase().as_str() {
+        "video_main" | "main" => Ok(TrackType::VideoMain),
+        "video_overlay" | "overlay" => Ok(TrackType::VideoOverlay),
+        "text_manual" | "text" => Ok(TrackType::TextManual),
+        "text_auto" | "captions" => Ok(TrackType::TextAuto),
+        "audio" => Ok(TrackType::Audio),
+        "sticker" => Ok(TrackType::Sticker),
+        "effect" => Ok(TrackType::Effect),
+        _ => Err((2, "bad lane type (fix: video_main|video_overlay|text_manual|text_auto|audio|sticker|effect)".to_owned())),
+    }
 }
 
 fn main() {
@@ -281,6 +395,211 @@ fn dispatch(cli: Cli) -> Result<(), (i32, String)> {
                 seg, property: prop, at_us, values: vec![value],
             }).map_err(|e| (4, e.to_string()))?;
             out_json(cli.json, serde_json::json!({"ok": true}), "keyframed".to_owned());
+            Ok(())
+        }
+        Cmd::KeyframeClear { clip, prop } => {
+            let mut ed = cutora_editor::Editor::open(&cli.dir).map_err(|e| (4, e.to_string()))?;
+            let seg = parse_seg(&clip)?;
+            ed.dispatch(cutora_editor::Command::KeyframeClear { seg, property: prop })
+                .map_err(|e| (4, e.to_string()))?;
+            out_json(cli.json, serde_json::json!({"ok": true}), "keyframe cleared".to_owned());
+            Ok(())
+        }
+        Cmd::TrackAdd { lane, name } => {
+            let mut ed = cutora_editor::Editor::open(&cli.dir).map_err(|e| (4, e.to_string()))?;
+            let track = cutora_model::TrackId::new();
+            let track_type = parse_lane_type(&lane)?;
+            ed.dispatch(cutora_editor::Command::TrackAdd { track, track_type, name })
+                .map_err(|e| (4, e.to_string()))?;
+            out_json(cli.json, serde_json::json!({"id": track.to_string()}), format!("track added {track}"));
+            Ok(())
+        }
+        Cmd::TrackRemove { id } => {
+            let mut ed = cutora_editor::Editor::open(&cli.dir).map_err(|e| (4, e.to_string()))?;
+            let track = parse_track(&id)?;
+            ed.dispatch(cutora_editor::Command::TrackRemove { track })
+                .map_err(|e| (4, e.to_string()))?;
+            out_json(cli.json, serde_json::json!({"ok": true}), "track removed".to_owned());
+            Ok(())
+        }
+        Cmd::TrackSet { id, muted, hidden, locked, name } => {
+            let mut ed = cutora_editor::Editor::open(&cli.dir).map_err(|e| (4, e.to_string()))?;
+            let track = parse_track(&id)?;
+            ed.dispatch(cutora_editor::Command::TrackSet { track, muted, hidden, locked, name })
+                .map_err(|e| (4, e.to_string()))?;
+            out_json(cli.json, serde_json::json!({"ok": true}), "track updated".to_owned());
+            Ok(())
+        }
+        Cmd::ClipAdd { track, material_id, at, duration } => {
+            let mut ed = cutora_editor::Editor::open(&cli.dir).map_err(|e| (4, e.to_string()))?;
+            let track = parse_track(&track)?;
+            let at_us = parse_user_time(&at).map_err(|e| (2, e))?;
+            let dur_us = parse_user_time(&duration).map_err(|e| (2, e))?;
+            let seg = cutora_model::scene::Segment {
+                target: cutora_model::scene::TimeRange { start: at_us, duration: dur_us },
+                material_id,
+                ..Default::default()
+            };
+            let id = seg.id.to_string();
+            ed.dispatch(cutora_editor::Command::Add { track, seg })
+                .map_err(|e| (4, e.to_string()))?;
+            out_json(cli.json, serde_json::json!({"id": id}), format!("clip added {id}"));
+            Ok(())
+        }
+        Cmd::EffectAttach { clip, effect } => {
+            let mut ed = cutora_editor::Editor::open(&cli.dir).map_err(|e| (4, e.to_string()))?;
+            let seg = parse_seg(&clip)?;
+            ed.dispatch(cutora_editor::Command::EffectAttach { seg, effect_id: effect })
+                .map_err(|e| (4, e.to_string()))?;
+            out_json(cli.json, serde_json::json!({"ok": true}), "effect attached".to_owned());
+            Ok(())
+        }
+        Cmd::EffectSet { clip, effect, params, enabled } => {
+            let mut ed = cutora_editor::Editor::open(&cli.dir).map_err(|e| (4, e.to_string()))?;
+            let seg = parse_seg(&clip)?;
+            let map: std::collections::HashMap<String, f64> =
+                serde_json::from_str(&params).map_err(|e| (2, format!("bad --params JSON: {e} (fix: pass '{{\"sigma\": 8.0}}')")))?;
+            ed.dispatch(cutora_editor::Command::EffectSet { seg, effect_id: effect, params: map, enabled })
+                .map_err(|e| (4, e.to_string()))?;
+            out_json(cli.json, serde_json::json!({"ok": true}), "effect set".to_owned());
+            Ok(())
+        }
+        Cmd::EffectDetach { clip, effect } => {
+            let mut ed = cutora_editor::Editor::open(&cli.dir).map_err(|e| (4, e.to_string()))?;
+            let seg = parse_seg(&clip)?;
+            ed.dispatch(cutora_editor::Command::EffectDetach { seg, effect_id: effect })
+                .map_err(|e| (4, e.to_string()))?;
+            out_json(cli.json, serde_json::json!({"ok": true}), "effect detached".to_owned());
+            Ok(())
+        }
+        Cmd::Transform { clip, x, y, scale_x, scale_y, rotation, alpha, flip_h, flip_v } => {
+            let mut ed = cutora_editor::Editor::open(&cli.dir).map_err(|e| (4, e.to_string()))?;
+            let seg = parse_seg(&clip)?;
+            ed.dispatch(cutora_editor::Command::SetTransform {
+                seg, x, y, scale_x, scale_y, rotation_deg: rotation, alpha, flip_h, flip_v,
+            }).map_err(|e| (4, e.to_string()))?;
+            out_json(cli.json, serde_json::json!({"ok": true}), "transform set".to_owned());
+            Ok(())
+        }
+        Cmd::Speed { clip, speed } => {
+            let mut ed = cutora_editor::Editor::open(&cli.dir).map_err(|e| (4, e.to_string()))?;
+            let seg = parse_seg(&clip)?;
+            ed.dispatch(cutora_editor::Command::SetSpeed { seg, speed })
+                .map_err(|e| (4, e.to_string()))?;
+            out_json(cli.json, serde_json::json!({"ok": true}), "speed set".to_owned());
+            Ok(())
+        }
+        Cmd::Reverse { clip, reverse } => {
+            let mut ed = cutora_editor::Editor::open(&cli.dir).map_err(|e| (4, e.to_string()))?;
+            let seg = parse_seg(&clip)?;
+            ed.dispatch(cutora_editor::Command::SetReverse { seg, reverse })
+                .map_err(|e| (4, e.to_string()))?;
+            out_json(cli.json, serde_json::json!({"ok": true}), "reverse set".to_owned());
+            Ok(())
+        }
+        Cmd::Volume { clip, volume } => {
+            let mut ed = cutora_editor::Editor::open(&cli.dir).map_err(|e| (4, e.to_string()))?;
+            let seg = parse_seg(&clip)?;
+            ed.dispatch(cutora_editor::Command::SetVolume { seg, volume })
+                .map_err(|e| (4, e.to_string()))?;
+            out_json(cli.json, serde_json::json!({"ok": true}), "volume set".to_owned());
+            Ok(())
+        }
+        Cmd::Fade { clip, fade_in_us, fade_out_us } => {
+            let mut ed = cutora_editor::Editor::open(&cli.dir).map_err(|e| (4, e.to_string()))?;
+            let seg = parse_seg(&clip)?;
+            ed.dispatch(cutora_editor::Command::SetFade { seg, fade_in_us, fade_out_us })
+                .map_err(|e| (4, e.to_string()))?;
+            out_json(cli.json, serde_json::json!({"ok": true}), "fades set".to_owned());
+            Ok(())
+        }
+        Cmd::Visible { clip, visible } => {
+            let mut ed = cutora_editor::Editor::open(&cli.dir).map_err(|e| (4, e.to_string()))?;
+            let seg = parse_seg(&clip)?;
+            ed.dispatch(cutora_editor::Command::SetVisible { seg, visible })
+                .map_err(|e| (4, e.to_string()))?;
+            out_json(cli.json, serde_json::json!({"ok": true}), "visibility set".to_owned());
+            Ok(())
+        }
+        Cmd::Text { clip, text, size } => {
+            let mut ed = cutora_editor::Editor::open(&cli.dir).map_err(|e| (4, e.to_string()))?;
+            let seg = parse_seg(&clip)?;
+            let text = if text.is_empty() {
+                None
+            } else {
+                Some(cutora_model::TextContent { text, size_px: size, ..Default::default() })
+            };
+            ed.dispatch(cutora_editor::Command::SetText { seg, text })
+                .map_err(|e| (4, e.to_string()))?;
+            out_json(cli.json, serde_json::json!({"ok": true}), "text set".to_owned());
+            Ok(())
+        }
+        Cmd::MaskAdd { clip, shape, feather, invert } => {
+            let mut ed = cutora_editor::Editor::open(&cli.dir).map_err(|e| (4, e.to_string()))?;
+            let seg = parse_seg(&clip)?;
+            match shape.to_lowercase().as_str() {
+                "circle" | "rect" | "linear" | "mirror" | "heart" | "star" => {}
+                _ => return Err((2, "bad shape (fix: circle|rect|linear|mirror|heart|star)".to_owned())),
+            }
+            let mask = cutora_model::MaskInstance {
+                shape, feather, invert, ..Default::default()
+            };
+            ed.dispatch(cutora_editor::Command::MaskAdd { seg, mask })
+                .map_err(|e| (4, e.to_string()))?;
+            out_json(cli.json, serde_json::json!({"ok": true}), "mask added".to_owned());
+            Ok(())
+        }
+        Cmd::MaskClear { clip } => {
+            let mut ed = cutora_editor::Editor::open(&cli.dir).map_err(|e| (4, e.to_string()))?;
+            let seg = parse_seg(&clip)?;
+            ed.dispatch(cutora_editor::Command::MaskClear { seg })
+                .map_err(|e| (4, e.to_string()))?;
+            out_json(cli.json, serde_json::json!({"ok": true}), "masks cleared".to_owned());
+            Ok(())
+        }
+        Cmd::CaptionsImport { track, srt } => {
+            let content = std::fs::read_to_string(&srt).map_err(|e| (3, format!("cannot read SRT {}: {e}", srt.display())))?;
+            let sub = cutora_textgfx::parse_srt(&content).map_err(|e| (2, e.to_string()))?;
+            if sub.words.is_empty() {
+                return Err((2, "SRT contained no words (fix: check cues and timestamps)".to_owned()));
+            }
+            let mut ed = cutora_editor::Editor::open(&cli.dir).map_err(|e| (4, e.to_string()))?;
+            let track = parse_track(&track)?;
+            let mut cmds = Vec::new();
+            let mut i = 0;
+            while i < sub.words.len() {
+                let (cs, ce) = (sub.words[i].start_ms, sub.words[i].end_ms);
+                let mut text = sub.words[i].text.clone();
+                let mut j = i + 1;
+                while j < sub.words.len() && sub.words[j].start_ms == cs && sub.words[j].end_ms == ce {
+                    text.push(' ');
+                    text.push_str(&sub.words[j].text);
+                    j += 1;
+                }
+                cmds.push(cutora_editor::Command::Add {
+                    track,
+                    seg: cutora_model::scene::Segment {
+                        target: cutora_model::scene::TimeRange {
+                            start: cs * 1000,
+                            duration: ((ce - cs) * 1000).max(100_000),
+                        },
+                        material_id: String::new(),
+                        text: Some(cutora_model::TextContent { text, ..Default::default() }),
+                        ..Default::default()
+                    },
+                });
+                i = j;
+            }
+            let n = cmds.len();
+            ed.dispatch(cutora_editor::Command::Batch(cmds)).map_err(|e| (4, e.to_string()))?;
+            out_json(cli.json, serde_json::json!({"clips": n}), format!("imported {n} caption clips"));
+            Ok(())
+        }
+        Cmd::MediaRemove { id } => {
+            let mut ed = cutora_editor::Editor::open(&cli.dir).map_err(|e| (4, e.to_string()))?;
+            ed.dispatch(cutora_editor::Command::MaterialRemove { id })
+                .map_err(|e| (4, e.to_string()))?;
+            out_json(cli.json, serde_json::json!({"ok": true}), "media removed".to_owned());
             Ok(())
         }
         Cmd::Undo {} => {
@@ -615,5 +934,24 @@ mod tests {
         assert_eq!(parse_user_time("6.5s").unwrap(), 6_500_000);
         assert_eq!(parse_user_time("250ms").unwrap(), 250_000);
         assert_eq!(parse_user_time("12f@30").unwrap(), 400_000);
+    }
+
+    #[test]
+    fn lane_parser_accepts_aliases_and_rejects_unknown() {
+        use cutora_model::scene::TrackType;
+        assert_eq!(parse_lane_type("main").unwrap(), TrackType::VideoMain);
+        assert_eq!(parse_lane_type("video_overlay").unwrap(), TrackType::VideoOverlay);
+        assert_eq!(parse_lane_type("captions").unwrap(), TrackType::TextAuto);
+        assert_eq!(parse_lane_type("audio").unwrap(), TrackType::Audio);
+        assert!(parse_lane_type("nope").is_err());
+    }
+
+    #[test]
+    fn seg_and_track_parsers_reject_garbage() {
+        assert!(parse_seg("not-a-uuid").is_err());
+        assert!(parse_track("not-a-uuid").is_err());
+        // Error codes are 2 (usage) with a fix hint.
+        assert_eq!(parse_seg("x").unwrap_err().0, 2);
+        assert!(parse_seg("x").unwrap_err().1.contains("fix:"));
     }
 }
