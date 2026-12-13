@@ -92,6 +92,8 @@ enum Cmd {
         #[arg(long)] clip: String,
         #[arg(long)] effect: String,
         #[arg(long, default_value = "{}")] params: String,
+        #[arg(long, default_value = "{}")] curves: String,
+        #[arg(long)] lut: Option<String>,
         #[arg(long, default_value_t = true)] enabled: bool,
     },
     /// Detach a named effect.
@@ -454,12 +456,23 @@ fn dispatch(cli: Cli) -> Result<(), (i32, String)> {
             out_json(cli.json, serde_json::json!({"ok": true}), "effect attached".to_owned());
             Ok(())
         }
-        Cmd::EffectSet { clip, effect, params, enabled } => {
+        Cmd::EffectSet { clip, effect, params, curves, lut, enabled } => {
             let mut ed = cutora_editor::Editor::open(&cli.dir).map_err(|e| (4, e.to_string()))?;
             let seg = parse_seg(&clip)?;
             let map: std::collections::HashMap<String, f64> =
                 serde_json::from_str(&params).map_err(|e| (2, format!("bad --params JSON: {e} (fix: pass '{{\"sigma\": 8.0}}')")))?;
-            ed.dispatch(cutora_editor::Command::EffectSet { seg, effect_id: effect, params: map, enabled })
+            let curve_map: std::collections::HashMap<String, Vec<f64>> =
+                serde_json::from_str(&curves).map_err(|e| (2, format!("bad --curves JSON: {e} (fix: pass '{{\"sat\": [0,0,1,1]}}')")))?;
+            if let Some(lut) = &lut {
+                // Existence is checked here (ops only validates the name).
+                let path = cli.dir.join("assets/luts").join(
+                    std::path::Path::new(lut).file_name().unwrap_or_default(),
+                );
+                if !path.exists() {
+                    return Err((3, format!("LUT missing: {} (fix: place the .cube in assets/luts/)", path.display())));
+                }
+            }
+            ed.dispatch(cutora_editor::Command::EffectSet { seg, effect_id: effect, params: map, curves: curve_map, lut, enabled })
                 .map_err(|e| (4, e.to_string()))?;
             out_json(cli.json, serde_json::json!({"ok": true}), "effect set".to_owned());
             Ok(())
@@ -648,13 +661,14 @@ fn dispatch(cli: Cli) -> Result<(), (i32, String)> {
             // Real decode: FFmpeg when present, stub only as an explicit fallback.
             let (lib, backend) = real_backend(&cli.dir, &b);
             let scene_id = scene.id.clone();
-            let nodes = cutora_compositor::build_scene_with(
+            let nodes = cutora_compositor::build_scene_with_luts(
                 &b,
                 &scene_id,
                 cutora_time::MediaTime(at_us),
                 &|seg, mat, src_us| {
                     decode_for_preview(&lib, backend.as_ref(), seg, mat, src_us, width, height)
                 },
+                &|name| lib.lut(name),
             );
             let rgba = cutora_compositor::compose_frame(&nodes, width, height)
                 .map_err(|e| (4, e.to_string()))?;
@@ -708,7 +722,7 @@ fn dispatch(cli: Cli) -> Result<(), (i32, String)> {
                 let b = b.clone();
                 move |i| {
                     let t = i as i64 * step_us;
-                    let nodes = cutora_compositor::build_scene_with(
+                    let nodes = cutora_compositor::build_scene_with_luts(
                         &b,
                         &scene_id,
                         cutora_time::MediaTime(t),
@@ -717,6 +731,7 @@ fn dispatch(cli: Cli) -> Result<(), (i32, String)> {
                                 &lib, backend.as_ref(), seg, mat, src_us, width, height,
                             )
                         },
+                        &|name| lib.lut(name),
                     );
                     let rgb = match cutora_compositor::compose_frame(&nodes, width, height) {
                         Ok(rgba) => rgba.chunks(4).flat_map(|c| [c[0], c[1], c[2]]).collect(),

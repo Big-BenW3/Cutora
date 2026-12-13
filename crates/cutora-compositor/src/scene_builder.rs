@@ -24,10 +24,30 @@ pub fn build_scene(bundle: &ProjectBundle, scene_id: &str, t: MediaTime) -> Vec<
 ///
 /// The closure receives `(segment, material, source_us)` and returns the raw
 /// decoded frame (or `None` to fall back to placeholder/text generation).
-/// Audio-only segments are skipped (no video node).
+/// Audio-only segments are skipped (no video node). LUT effects resolve to
+/// identity (no LUT files); use [`build_scene_with_luts`] for real LUTs.
 pub fn build_scene_with<F>(bundle: &ProjectBundle, scene_id: &str, t: MediaTime, decode: &F) -> Vec<DrawNode>
 where
     F: Fn(&Segment, &cutora_model::Material, i64) -> Option<Frame>,
+{
+    build_scene_with_luts(bundle, scene_id, t, decode, &|_| None)
+}
+
+/// Build draw nodes with an injected decoder + LUT resolver.
+///
+/// `lut` maps an [`cutora_model::EffectInstance::lut`] file name to a parsed
+/// table (see [`MediaLibrary::lut`]); `None` renders the `lut` effect as
+/// identity.
+pub fn build_scene_with_luts<F, L>(
+    bundle: &ProjectBundle,
+    scene_id: &str,
+    t: MediaTime,
+    decode: &F,
+    lut: &L,
+) -> Vec<DrawNode>
+where
+    F: Fn(&Segment, &cutora_model::Material, i64) -> Option<Frame>,
+    L: Fn(&str) -> Option<cutora_effects::Lut3D>,
 {
     let mut nodes = Vec::new();
     let scene = match bundle.scenes.iter().find(|s| s.id == scene_id) {
@@ -83,7 +103,7 @@ where
                 (placeholder_frame_for(seg), None)
             };
             // Effect stack (may replace the frame for background modes + alpha).
-            let mut fx_alpha = crate::apply_effect_stack(&mut frame, &seg.effects);
+            let mut fx_alpha = crate::apply_effect_stack(&mut frame, &seg.effects, lut);
             // Text transparency: combine generated alpha with effect alpha.
             if let Some(ta) = generated_alpha {
                 fx_alpha = Some(match fx_alpha {
@@ -91,10 +111,11 @@ where
                     None => ta,
                 });
             }
-            // Mask stack.
-            let mask_alpha = if seg.masks.iter().any(|m| m.enabled) {
+            // Mask stack (keyframed per mask).
+            let masks = crate::eval_masks(seg, local_us);
+            let mask_alpha = if masks.iter().any(|m| m.enabled) {
                 let base = fx_alpha.unwrap_or_else(|| vec![255u8; frame.width as usize * frame.height as usize]);
-                Some(cutora_masks::apply_masks_to_alpha(&base, &seg.masks, frame.width, frame.height))
+                Some(cutora_masks::apply_masks_to_alpha(&base, &masks, frame.width, frame.height))
             } else {
                 fx_alpha
             };
@@ -280,6 +301,7 @@ mod tests {
                 effect_id: "background-remove".into(),
                 params: HashMap::new(),
                 enabled: true,
+                ..Default::default()
             }],
             ..Default::default()
         };

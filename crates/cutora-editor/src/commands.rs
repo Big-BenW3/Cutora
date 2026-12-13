@@ -182,6 +182,10 @@ pub enum Command {
         effect_id: String,
         /// Numeric params (validated + clamped against the definition).
         params: std::collections::HashMap<String, f64>,
+        /// Curve params as flat `[x0, y0, ...]` polylines (`sat`, `lum`).
+        curves: std::collections::HashMap<String, Vec<f64>>,
+        /// LUT file name under `assets/luts/` (`lut` effect only; None = keep).
+        lut: Option<String>,
         /// Enabled flag.
         enabled: bool,
     },

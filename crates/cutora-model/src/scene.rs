@@ -104,7 +104,8 @@ fn default_speed() -> f32 {
     1.0
 }
 
-/// One effect instance on a clip (V1: chroma-key, background, grade, blur, bloom).
+/// One effect instance on a clip (V1: chroma-key, background, grade, blur,
+/// bloom, sharpen, denoise, vignette, mosaic, hsl-curves, lut).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct EffectInstance {
@@ -114,6 +115,14 @@ pub struct EffectInstance {
     /// Numeric params (validated against the definition at dispatch time).
     #[serde(default)]
     pub params: std::collections::HashMap<String, f64>,
+    /// Curve params as flat `[x0, y0, x1, y1, ...]` polylines keyed by
+    /// channel (`sat`, `lum` for `hsl-curves`). Validated at dispatch.
+    #[serde(default)]
+    pub curves: std::collections::HashMap<String, Vec<f64>>,
+    /// LUT file name under `assets/luts/` for the `lut` effect (empty = none).
+    /// Only the final file name is used, so `../../etc/x.cube` can never escape.
+    #[serde(default)]
+    pub lut: String,
     /// Disabled effects stay stored but are skipped at render.
     #[serde(default = "default_enabled")]
     pub enabled: bool,
@@ -128,6 +137,8 @@ impl Default for EffectInstance {
         Self {
             effect_id: String::new(),
             params: std::collections::HashMap::new(),
+            curves: std::collections::HashMap::new(),
+            lut: String::new(),
             enabled: true,
         }
     }

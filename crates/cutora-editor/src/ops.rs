@@ -336,6 +336,7 @@ pub fn apply(bundle: &mut ProjectBundle, cmd: Command, fps: Fps) -> Result<(), E
                     effect_id: norm,
                     params,
                     enabled: true,
+                    ..Default::default()
                 });
             }
             Ok(())
@@ -456,24 +457,78 @@ pub fn apply(bundle: &mut ProjectBundle, cmd: Command, fps: Fps) -> Result<(), E
             bundle.scenes[loc.0].tracks[loc.1].segments[loc.2].visible = visible;
             Ok(())
         }
-        Command::EffectSet { seg, effect_id, params, enabled } => {
+        Command::EffectSet { seg, effect_id, params, curves, lut, enabled } => {
             let loc = find_seg_mut(bundle, seg).ok_or(EditorError::SegmentNotFound(seg))?;
             let norm = cutora_effects::normalize_effect_id(&effect_id).to_owned();
             let def = cutora_effects::lookup_builtin(&norm).ok_or_else(|| {
                 EditorError::Invalid(format!("unknown effect {effect_id}"))
             })?;
             let validated = cutora_effects::validate_params(&def, &params);
+            // Curve validation (hsl-curves): known channels, flat [x,y,...]
+            // polylines with sorted x in 0..1.
+            for (key, pts) in &curves {
+                if key != "sat" && key != "lum" {
+                    return Err(EditorError::Invalid(format!(
+                        "unknown curve {key:?} (fix: use \"sat\" or \"lum\")"
+                    )));
+                }
+                if pts.len() < 4 || pts.len() % 2 != 0 {
+                    return Err(EditorError::Invalid(format!(
+                        "curve {key:?} needs an even list of [x, y, ...] with at least 2 points"
+                    )));
+                }
+                let mut prev_x = f64::NEG_INFINITY;
+                for pair in pts.chunks_exact(2) {
+                    let (x, y) = (pair[0], pair[1]);
+                    if !x.is_finite() || !y.is_finite() {
+                        return Err(EditorError::Invalid(format!(
+                            "curve {key:?} has a non-finite point"
+                        )));
+                    }
+                    if !(0.0..=1.0).contains(&x) || !(0.0..=1.0).contains(&y) {
+                        return Err(EditorError::Invalid(format!(
+                            "curve {key:?} point ({x}, {y}) out of 0..1 (fix: clamp the points)"
+                        )));
+                    }
+                    if x < prev_x {
+                        return Err(EditorError::Invalid(format!(
+                            "curve {key:?} x values must be sorted ascending"
+                        )));
+                    }
+                    prev_x = x;
+                }
+            }
+            // LUT validation: name + extension only (existence is checked by the
+            // surface, which knows the job dir; render skips missing files).
+            if let Some(lut) = &lut {
+                let file = std::path::Path::new(lut)
+                    .file_name()
+                    .and_then(|s| s.to_str())
+                    .unwrap_or("");
+                if file.is_empty() || !file.to_lowercase().ends_with(".cube") {
+                    return Err(EditorError::Invalid(format!(
+                        "bad LUT {lut:?} (fix: use a file name ending in .cube, e.g. \"film.cube\")"
+                    )));
+                }
+            }
             let s = &mut bundle.scenes[loc.0].tracks[loc.1].segments[loc.2];
             match s.effects.iter_mut().find(|e| cutora_effects::normalize_effect_id(&e.effect_id) == norm) {
                 Some(e) => {
                     e.params = validated;
+                    e.curves = curves;
+                    if let Some(lut) = lut {
+                        e.lut = lut;
+                    }
                     e.enabled = enabled;
                 }
                 None => {
                     s.effects.push(cutora_model::EffectInstance {
                         effect_id: norm.clone(),
                         params: validated,
+                        curves,
+                        lut: lut.unwrap_or_default(),
                         enabled,
+                        ..Default::default()
                     });
                     let ref_name = format!("effect:{norm}");
                     if !s.extra_refs.iter().any(|e| e == &ref_name) {

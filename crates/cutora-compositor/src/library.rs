@@ -16,6 +16,9 @@ pub struct MediaLibrary {
     pub dir: PathBuf,
     /// Material id -> material.
     pub materials: HashMap<String, Material>,
+    /// Parsed LUT cache (`None` = missing/unparseable, warned once at load).
+    /// `RwLock` (not `RefCell`): the library is shared across export threads.
+    lut_cache: std::sync::RwLock<HashMap<String, Option<cutora_effects::Lut3D>>>,
 }
 
 impl MediaLibrary {
@@ -23,7 +26,7 @@ impl MediaLibrary {
     #[must_use]
     pub fn new(dir: PathBuf, bundle: &ProjectBundle) -> Self {
         let materials = bundle.materials.iter().map(|m| (m.id.clone(), m.clone())).collect();
-        Self { dir, materials }
+        Self { dir, materials, lut_cache: std::sync::RwLock::new(HashMap::new()) }
     }
 
     /// Resolve `assets/...` relative path to an absolute path.
@@ -69,6 +72,36 @@ impl MediaLibrary {
         let src_base = seg.source.as_ref().map(|s| s.start).unwrap_or(0);
         let src_us = src_base + src_offset;
         backend.decode_frame(&path, MediaTime(src_us.max(0))).ok()
+    }
+
+    /// Load a 3D LUT by file name from `assets/luts/` (cached per job).
+    /// Only the final path component is used, so `../../etc/x.cube` can never
+    /// escape the job folder. Returns `None` (warning emitted once per name)
+    /// when the file is missing or unparseable — the caller renders identity.
+    pub fn lut(&self, name: &str) -> Option<cutora_effects::Lut3D> {
+        if let Some(hit) = self.lut_cache.read().ok().and_then(|c| c.get(name).cloned()) {
+            return hit;
+        }
+        let file = std::path::Path::new(name)
+            .file_name()
+            .and_then(|s| s.to_str())
+            .unwrap_or("lut.cube")
+            .to_owned();
+        let path = self.dir.join("assets/luts").join(&file);
+        let parsed = std::fs::read_to_string(&path)
+            .map_err(|e| format!("cannot read {}: {e} (fix: place the .cube in assets/luts/)", path.display()))
+            .and_then(|text| cutora_effects::parse_cube(&text));
+        let out = match parsed {
+            Ok(lut) => Some(lut),
+            Err(fix) => {
+                eprintln!("warning: LUT {name:?} skipped ({fix}); rendering without LUT");
+                None
+            }
+        };
+        if let Ok(mut cache) = self.lut_cache.write() {
+            cache.insert(name.to_owned(), out.clone());
+        }
+        out
     }
 }
 
@@ -121,5 +154,32 @@ mod tests {
         let p = StubProbe;
         let info = p.probe(&PathBuf::from("/fake/x.mp4")).unwrap();
         assert!(info.has_video);
+    }
+
+    #[test]
+    fn lut_loads_caches_and_sanitises() {
+        let dir = std::env::temp_dir().join(format!(
+            "cutora-lut-{}",
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_nanos())
+                .unwrap_or(0)
+        ));
+        std::fs::create_dir_all(dir.join("assets/luts")).unwrap();
+        let mut text = String::from("TITLE t\nLUT_3D_SIZE 2\n");
+        for _ in 0..8 {
+            text.push_str("0 0 0\n");
+        }
+        std::fs::write(dir.join("assets/luts/film.cube"), &text).unwrap();
+        let b = bundle_with_one_material();
+        let lib = MediaLibrary::new(dir.clone(), &b);
+        let lut = lib.lut("film.cube").expect("loads");
+        assert_eq!(lut.size, 2);
+        // Cached: second call hits without disk.
+        assert!(lib.lut("film.cube").is_some());
+        // Traversal collapses to the file name (missing file -> None).
+        assert!(lib.lut("../../etc/evil.cube").is_none());
+        assert!(lib.lut("missing.cube").is_none());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

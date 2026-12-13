@@ -9,8 +9,14 @@ use cutora_media::Frame;
 /// Apply the effect stack in place; returns optional alpha 0..255.
 ///
 /// `None` = fully opaque (no keying/background effect present).
+/// `lut` resolves a LUT file name (see [`cutora_model::EffectInstance::lut`])
+/// to a parsed table; missing/unparseable LUTs are skipped by the caller.
 #[must_use]
-pub fn apply_effect_stack(frame: &mut Frame, effects: &[cutora_model::EffectInstance]) -> Option<Vec<u8>> {
+pub fn apply_effect_stack(
+    frame: &mut Frame,
+    effects: &[cutora_model::EffectInstance],
+    lut: &dyn Fn(&str) -> Option<cutora_effects::Lut3D>,
+) -> Option<Vec<u8>> {
     let mut alpha: Option<Vec<u8>> = None;
     for fx in effects {
         if !fx.enabled {
@@ -21,6 +27,41 @@ pub fn apply_effect_stack(frame: &mut Frame, effects: &[cutora_model::EffectInst
             "grade" => {
                 let p = GradeParams::from_map(&fx.params);
                 cutora_effects::apply_grade(&mut frame.rgb24, &p);
+            }
+            "sharpen" => {
+                let radius = fx.params.get("radius").copied().unwrap_or(2.0) as f32;
+                let amount = fx.params.get("amount").copied().unwrap_or(0.8) as f32;
+                cutora_effects::apply_sharpen(&mut frame.rgb24, frame.width, frame.height, radius, amount);
+            }
+            "denoise" => {
+                let strength = fx.params.get("strength").copied().unwrap_or(0.5) as f32;
+                cutora_effects::apply_denoise(&mut frame.rgb24, frame.width, frame.height, strength);
+            }
+            "vignette" => {
+                let strength = fx.params.get("strength").copied().unwrap_or(0.5) as f32;
+                let softness = fx.params.get("softness").copied().unwrap_or(0.6) as f32;
+                cutora_effects::apply_vignette(&mut frame.rgb24, frame.width, frame.height, strength, softness);
+            }
+            "mosaic" => {
+                let block = fx.params.get("block_size").copied().unwrap_or(12.0).round().max(2.0) as u32;
+                cutora_effects::apply_mosaic(&mut frame.rgb24, frame.width, frame.height, block);
+            }
+            "hsl-curves" => {
+                let shift = fx.params.get("hue_shift").copied().unwrap_or(0.0) as f32;
+                let empty: Vec<f64> = Vec::new();
+                let sat = fx.curves.get("sat").unwrap_or(&empty);
+                let lum = fx.curves.get("lum").unwrap_or(&empty);
+                cutora_effects::apply_hsl_curves(&mut frame.rgb24, shift, sat, lum);
+            }
+            "lut" => {
+                if fx.lut.is_empty() {
+                    continue;
+                }
+                if let Some(table) = lut(&fx.lut) {
+                    cutora_effects::apply_lut(&mut frame.rgb24, &table);
+                }
+                // Missing LUTs are warned about once by the resolver; skipping
+                // here keeps the frame (identity) instead of failing the render.
             }
             "gaussian-blur" | "blur" => {
                 let sigma = fx.params.get("sigma").copied().unwrap_or(8.0) as f32;
@@ -127,8 +168,9 @@ mod tests {
             effect_id: "chroma-key".into(),
             params: HashMap::new(),
             enabled: true,
+            ..Default::default()
         };
-        let alpha = apply_effect_stack(&mut f, &[fx]).unwrap();
+        let alpha = apply_effect_stack(&mut f, &[fx], &|_| None).unwrap();
         assert!(alpha.iter().all(|&a| a == 0));
     }
 
@@ -139,8 +181,9 @@ mod tests {
             effect_id: "chroma-key".into(),
             params: HashMap::new(),
             enabled: false,
+            ..Default::default()
         };
-        assert!(apply_effect_stack(&mut f, &[fx]).is_none());
+        assert!(apply_effect_stack(&mut f, &[fx], &|_| None).is_none());
     }
 
     #[test]
@@ -151,9 +194,80 @@ mod tests {
             effect_id: "future-effect".into(),
             params: HashMap::new(),
             enabled: true,
+            ..Default::default()
         };
-        assert!(apply_effect_stack(&mut f, &[fx]).is_none());
+        assert!(apply_effect_stack(&mut f, &[fx], &|_| None).is_none());
         assert_eq!(f.rgb24, before);
+    }
+
+    #[test]
+    fn sharpen_vignette_denoise_mosaic_apply() {
+        let mut f = green_frame();
+        let before = f.rgb24.clone();
+        for (id, params) in [
+            ("sharpen", HashMap::from([("radius".to_owned(), 2.0), ("amount".to_owned(), 1.0)])),
+            ("denoise", HashMap::from([("strength".to_owned(), 1.0)])),
+            ("vignette", HashMap::from([("strength".to_owned(), 1.0), ("softness".to_owned(), 0.6)])),
+            ("mosaic", HashMap::from([("block_size".to_owned(), 2.0)])),
+        ] {
+            let fx = cutora_model::EffectInstance {
+                effect_id: id.into(),
+                params,
+                enabled: true,
+                ..Default::default()
+            };
+            assert!(apply_effect_stack(&mut f, &[fx], &|_| None).is_none());
+        }
+        // Vignette darkens corners of a solid frame; mosaic keeps size.
+        assert_ne!(f.rgb24, before);
+        assert_eq!(f.rgb24.len(), before.len());
+    }
+
+    #[test]
+    fn hsl_curves_and_lut_apply() {
+        let mut f = Frame { width: 2, height: 1, rgb24: vec![200, 30, 30, 30, 200, 30] };
+        let fx = cutora_model::EffectInstance {
+            effect_id: "hsl-curves".into(),
+            params: HashMap::from([("hue_shift".to_owned(), 0.5)]),
+            enabled: true,
+            ..Default::default()
+        };
+        assert!(apply_effect_stack(&mut f, &[fx], &|_| None).is_none());
+        // Hue shift by 0.5 turns red toward cyan.
+        assert!(f.rgb24[2] > f.rgb24[0], "{:?}", &f.rgb24[0..3]);
+        // LUT via resolver.
+        let mut g = Frame { width: 1, height: 1, rgb24: vec![255, 0, 0] };
+        let fx = cutora_model::EffectInstance {
+            effect_id: "lut".into(),
+            params: HashMap::new(),
+            lut: "film.cube".into(),
+            enabled: true,
+            ..Default::default()
+        };
+        let lut = cutora_effects::parse_cube("TITLE x\nLUT_3D_SIZE 2\n0 0 0\n0 0 1\n0 1 0\n0 1 1\n1 0 0\n1 0 1\n1 1 0\n1 1 1\n").unwrap();
+        assert!(apply_effect_stack(&mut g, &[fx], &|name| (name == "film.cube").then(|| lut.clone())).is_none());
+        assert!(g.rgb24[0] > 250);
+        // Missing LUT renders identity.
+        let mut h = Frame { width: 1, height: 1, rgb24: vec![10, 20, 30] };
+        let before = h.rgb24.clone();
+        let fx = cutora_model::EffectInstance {
+            effect_id: "lut".into(),
+            params: HashMap::new(),
+            lut: "gone.cube".into(),
+            enabled: true,
+            ..Default::default()
+        };
+        assert!(apply_effect_stack(&mut h, &[fx], &|_| None).is_none());
+        assert_eq!(h.rgb24, before);
+        // Empty LUT name is skipped.
+        let mut k = Frame { width: 1, height: 1, rgb24: vec![10, 20, 30] };
+        let fx = cutora_model::EffectInstance {
+            effect_id: "lut".into(),
+            params: HashMap::new(),
+            enabled: true,
+            ..Default::default()
+        };
+        assert!(apply_effect_stack(&mut k, &[fx], &|_| panic!("must not resolve")).is_none());
     }
 
     #[test]
@@ -164,8 +278,9 @@ mod tests {
             effect_id: "grade".into(),
             params: HashMap::new(),
             enabled: true,
+            ..Default::default()
         };
-        assert!(apply_effect_stack(&mut f, &[fx]).is_none());
+        assert!(apply_effect_stack(&mut f, &[fx], &|_| None).is_none());
         assert_eq!(f.rgb24, before);
     }
 }

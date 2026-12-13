@@ -12,9 +12,9 @@ mod stack;
 mod transform;
 
 pub use library::MediaLibrary;
-pub use scene_builder::{build_scene, build_scene_with};
+pub use scene_builder::{build_scene, build_scene_with, build_scene_with_luts};
 pub use stack::apply_effect_stack;
-pub use transform::eval_transform;
+pub use transform::{eval_masks, eval_transform};
 
 /// One draw node in z-order.
 #[derive(Debug, Clone)]

@@ -234,6 +234,7 @@ fn validate_rejects_unknown_effect_and_mask() {
         effect_id: "nope".into(),
         params: Default::default(),
         enabled: true,
+        ..Default::default()
     });
     assert!(format!("{:?}", validate_bundle(&bundle).unwrap_err()).contains("unknown effect"));
     let mut bundle = make_bundle();

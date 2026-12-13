@@ -475,7 +475,7 @@ fn effect_set_validates_and_clamps() {
     params.insert("bogus".to_owned(), 1.0); // dropped
     apply(
         &mut bundle,
-        Command::EffectSet { seg, effect_id: "grade".to_owned(), params, enabled: true },
+        Command::EffectSet { seg, effect_id: "grade".to_owned(), params, curves: Default::default(), lut: None, enabled: true },
         Fps::F30,
     )
     .unwrap();
@@ -490,11 +490,109 @@ fn effect_set_validates_and_clamps() {
             seg,
             effect_id: "nope".to_owned(),
             params: Default::default(),
+            curves: Default::default(),
+            lut: None,
             enabled: true,
         },
         Fps::F30
     )
     .is_err());
+}
+
+#[test]
+fn effect_set_validates_curves_and_lut() {
+    let mut bundle = make_bundle();
+    let (_track, seg) = main_track(&mut bundle);
+    let curves = std::collections::HashMap::from([
+        ("sat".to_owned(), vec![0.0, 0.0, 1.0, 1.0]),
+        ("lum".to_owned(), vec![0.0, 0.2, 1.0, 0.9]),
+    ]);
+    apply(
+        &mut bundle,
+        Command::EffectSet {
+            seg,
+            effect_id: "hsl-curves".to_owned(),
+            params: Default::default(),
+            curves,
+            lut: None,
+            enabled: true,
+        },
+        Fps::F30,
+    )
+    .unwrap();
+    assert_eq!(seg_at(&bundle).effects.len(), 1);
+    assert_eq!(seg_at(&bundle).effects[0].curves["sat"], vec![0.0, 0.0, 1.0, 1.0]);
+    // Unknown curve channel rejected.
+    assert!(apply(
+        &mut bundle,
+        Command::EffectSet {
+            seg,
+            effect_id: "hsl-curves".to_owned(),
+            params: Default::default(),
+            curves: std::collections::HashMap::from([("hue".to_owned(), vec![0.0, 0.0, 1.0, 1.0])]),
+            lut: None,
+            enabled: true,
+        },
+        Fps::F30
+    )
+    .is_err());
+    // Odd-length curve rejected.
+    assert!(apply(
+        &mut bundle,
+        Command::EffectSet {
+            seg,
+            effect_id: "hsl-curves".to_owned(),
+            params: Default::default(),
+            curves: std::collections::HashMap::from([("sat".to_owned(), vec![0.0, 0.0, 1.0])]),
+            lut: None,
+            enabled: true,
+        },
+        Fps::F30
+    )
+    .is_err());
+    // Unsorted x rejected.
+    assert!(apply(
+        &mut bundle,
+        Command::EffectSet {
+            seg,
+            effect_id: "hsl-curves".to_owned(),
+            params: Default::default(),
+            curves: std::collections::HashMap::from([("sat".to_owned(), vec![0.5, 0.5, 0.0, 0.0])]),
+            lut: None,
+            enabled: true,
+        },
+        Fps::F30
+    )
+    .is_err());
+    // Bad LUT name rejected.
+    assert!(apply(
+        &mut bundle,
+        Command::EffectSet {
+            seg,
+            effect_id: "lut".to_owned(),
+            params: Default::default(),
+            curves: Default::default(),
+            lut: Some("film.png".to_owned()),
+            enabled: true,
+        },
+        Fps::F30
+    )
+    .is_err());
+    // Good LUT name stored.
+    apply(
+        &mut bundle,
+        Command::EffectSet {
+            seg,
+            effect_id: "lut".to_owned(),
+            params: Default::default(),
+            curves: Default::default(),
+            lut: Some("film.cube".to_owned()),
+            enabled: true,
+        },
+        Fps::F30,
+    )
+    .unwrap();
+    assert_eq!(seg_at(&bundle).effects.len(), 2);
 }
 
 #[test]

@@ -301,7 +301,7 @@ pub fn apply_vignette(rgb24: &mut [u8], width: u32, height: u32, strength: f32, 
         for x in 0..w {
             let dx = (x as f32 + 0.5 - cx) / max_d;
             let dy = (y as f32 + 0.5 - cy) / max_d;
-            let d = (dx * dx + dy * dy).sqrt() / 0.70710678;
+            let d = (dx * dx + dy * dy).sqrt() / std::f32::consts::FRAC_1_SQRT_2;
             // 1.0 at centre, ramps down to (1-strength) at corners over `soft`.
             let t = ((d - (1.0 - soft)) / soft.max(1e-4)).clamp(0.0, 1.0);
             let gain = 1.0 - strength * t * t;

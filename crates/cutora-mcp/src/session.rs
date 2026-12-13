@@ -471,10 +471,47 @@ impl McpSession {
                     }
                 }
                 let enabled = args.get("enabled").and_then(|v| v.as_bool()).unwrap_or(true);
+                // Curve params: {"sat": [x0, y0, ...], "lum": [...]}.
+                let mut curves = std::collections::HashMap::new();
+                if let Some(obj) = args.get("curves").and_then(|v| v.as_object()) {
+                    for (key, val) in obj {
+                        let arr = val.as_array().ok_or_else(|| McpError::InvalidParams {
+                            method: "tools/call".into(),
+                            message: format!("curve {key:?} must be a number array"),
+                            fix: "pass curves like {\"sat\": [0, 0, 1, 1]}".into(),
+                        })?;
+                        let mut pts = Vec::with_capacity(arr.len());
+                        for n in arr {
+                            pts.push(n.as_f64().ok_or_else(|| McpError::InvalidParams {
+                                method: "tools/call".into(),
+                                message: format!("curve {key:?} must contain only numbers"),
+                                fix: "pass curves like {\"sat\": [0, 0, 1, 1]}".into(),
+                            })?);
+                        }
+                        curves.insert(key.clone(), pts);
+                    }
+                }
+                // LUT file (checked against assets/luts/ here; ops validates the name).
+                let lut = match args.get("lut").and_then(|v| v.as_str()) {
+                    None => None,
+                    Some(name) => {
+                        let path = self.dir.join("assets/luts").join(
+                            std::path::Path::new(name).file_name().unwrap_or_default(),
+                        );
+                        if !path.exists() {
+                            return Err(McpError::InvalidParams {
+                                method: "tools/call".into(),
+                                message: format!("LUT file not found: {}", path.display()),
+                                fix: "place the .cube in assets/luts/ first".into(),
+                            });
+                        }
+                        Some(name.to_owned())
+                    }
+                };
                 let effect_id = format!("effect:{effect_type}");
                 let undo_id = dispatch(
                     &mut self.editor,
-                    Command::EffectSet { seg: clip, effect_id: effect_id.clone(), params, enabled },
+                    Command::EffectSet { seg: clip, effect_id: effect_id.clone(), params, curves, lut, enabled },
                 )?;
                 Ok(serde_json::json!({"effect_id": effect_id, "undo_id": undo_id}))
             }
@@ -917,7 +954,7 @@ impl McpSession {
                 Err(_) => std::sync::Arc::new(cutora_media::StubDecode),
             };
         let scene_id = scene.id.clone();
-        let nodes = cutora_compositor::build_scene_with(
+        let nodes = cutora_compositor::build_scene_with_luts(
             bundle,
             &scene_id,
             cutora_time::MediaTime(at_us),
@@ -929,6 +966,7 @@ impl McpSession {
                     backend.decode_frame(&p, cutora_time::MediaTime(src_us.max(0))).ok()
                 })
             },
+            &|name| lib.lut(name),
         );
         let rgba = cutora_compositor::compose_frame(&nodes, width, height).map_err(|e| {
             McpError::ToolFailed {
@@ -1124,7 +1162,7 @@ impl McpSession {
             let bundle = bundle.clone();
             move |i| {
                 let t = i as i64 * step_us;
-                let nodes = cutora_compositor::build_scene_with(
+                let nodes = cutora_compositor::build_scene_with_luts(
                     &bundle,
                     &scene_id,
                     cutora_time::MediaTime(t),
@@ -1138,6 +1176,7 @@ impl McpSession {
                                 .ok()
                         })
                     },
+                    &|name| lib.lut(name),
                 );
                 let rgb = match cutora_compositor::compose_frame(&nodes, width, height) {
                     Ok(rgba) => rgba.chunks(4).flat_map(|c| [c[0], c[1], c[2]]).collect(),

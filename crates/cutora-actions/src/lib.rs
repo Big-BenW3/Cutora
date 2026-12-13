@@ -204,10 +204,29 @@ fn action_to_command(
                         .collect::<std::collections::HashMap<String, f64>>()
                 })
                 .unwrap_or_default();
+            let curves = args
+                .get("curves")
+                .and_then(|v| v.as_object())
+                .map(|o| {
+                    o.iter()
+                        .filter_map(|(k, v)| {
+                            v.as_array().map(|a| {
+                                (
+                                    k.clone(),
+                                    a.iter().filter_map(|n| n.as_f64()).collect::<Vec<f64>>(),
+                                )
+                            })
+                        })
+                        .collect::<std::collections::HashMap<String, Vec<f64>>>()
+                })
+                .unwrap_or_default();
+            let lut = args.get("lut").and_then(|v| v.as_str()).map(str::to_owned);
             Ok(Command::EffectSet {
                 seg: parse_seg(&get_str(&args, "clip").or_else(|_| get_str(&args, "id"))?)?,
                 effect_id,
                 params,
+                curves,
+                lut,
                 enabled: args.get("enabled").and_then(|v| v.as_bool()).unwrap_or(true),
             })
         }
