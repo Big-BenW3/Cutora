@@ -82,7 +82,7 @@ cutora list   # note the clip id, e.g. 4144E7FB-…</code></pre></li>
 cutora list   # two clips now; copy the second id
 cutora trim &lt;new-id&gt; --start 1s
 cutora undo   # everything undoes, including AI edits later</code></pre></li>
-    <li><b>Preview a frame</b> (no ffmpeg needed — pure compositor):
+    <li><b>Preview a frame</b> (real decode when ffmpeg is present):
 <pre><code>cutora preview --at 5s --width 540 --out frame.png</code></pre></li>
     <li><b>Export.</b> Progress streams as NDJSON; cancel mid-run and the partial file is deleted:
 <pre><code>cutora export --out ep01.mp4 --format mp4 --quality high --wait --stream</code></pre></li>

@@ -43,7 +43,7 @@ cutora split <id> --at 4s
 cutora trim <new-id> --start 1s
 cutora undo            # same stack the desktop and AI use
 
-# 4. Preview a frame (no ffmpeg needed)
+# 4. Preview a frame (real decode when ffmpeg is present)
 cutora preview --at 5s --width 540 --out frame.png
 
 # 5. Export with live progress (needs ffmpeg: moon run media:setup)
@@ -112,16 +112,16 @@ Cutora/
     cutora-persist      new/load/atomic save/lock/validate/legacy draft import (path-sanitised)
     cutora-editor       the ONLY mutator: CommandManager + undo/checkpoint + broadcast
     cutora-actions      named Action catalogue + keybinding migrations
-    cutora-media        probe/decode ports (stub always; FFmpeg 8.1.3 behind feature)
-    cutora-gpu          GpuBackend trait + headless fallback + fullscreen.wgsl
-    cutora-effects      definitions + resolveEffectPasses + WGSL registry
-    cutora-masks        SDF shapes + feather
-    cutora-compositor   scene builder + CPU alpha-blend (malformed-frame safe)
-    cutora-export       ffmpeg-CLI encode, NDJSON progress, cancel-safe
+    cutora-media        subprocess FFmpeg 8.1.3 probe/decode/thumbs/waves (stub only for headless tests)
+    cutora-gpu          real wgpu texture pool + blit (headless fallback when no GPU)
+    cutora-effects      chroma-key, background, grade, blur, bloom CPU kernels + catalogue
+    cutora-masks        SDF shapes + feather alpha + model stack compositing
+    cutora-compositor   keyframed scene builder + CPU alpha-blend (malformed-frame safe)
+    cutora-export       ffmpeg-CLI encode, timeline audio mux, NDJSON progress, cancel-safe
     cutora-params       param definitions, channel layouts, sRGB math, coerce()
     cutora-animation    property registry + resolve-at-time + easing
-    cutora-audio        mixer, fades, LUFS, retime/pitch-keep
-    cutora-textgfx      SRT import, caption words → keypoints
+    cutora-audio        offline timeline mixer (speed/reverse/fades), LUFS, retime/pitch-keep
+    cutora-textgfx      SRT import, bitmap titles, karaoke timing
     cutora-mcp          protocol framing, tool catalogue, confirm-gated session
   website/              landing page + docs site (open index.html)
   docs/branding.md      signature tokens: white/black + magenta
@@ -137,10 +137,10 @@ Dependency arrows point down only: `model` has zero I/O/GPU/FFmpeg types, so its
 | Desktop UI | GPUI 0.2.2 (`gui` feature; headless logic fully tested without it) |
 | CLI | `clap` 4 derive |
 | MCP | JSON-RPC 2.0 over stdio, LSP-style framing |
-| Draw | `wgpu` + WGSL (`Bgra8Unorm`), CPU compositor fallback |
-| Media | Pinned FFmpeg **8.1.3 LGPL shared** (never static, never GPL) |
-| Audio out | `cpal` (preview) / offline mix (export) |
-| Tests | `cargo test` (130+ headless tests; disk tests need a real machine, not a sandbox) |
+| Draw | `wgpu` 0.20 + WGSL (`Rgba8UnormSrgb`), CPU compositor default |
+| Media | Pinned FFmpeg **8.1.3 LGPL shared** (subprocess CLI, never linked, never GPL) |
+| Audio out | Desktop preview (visual) / offline timeline mix + ffmpeg mux (export) |
+| Tests | `cargo test` (270+ headless tests; disk tests need a real machine, not a sandbox) |
 
 ## Testing
 

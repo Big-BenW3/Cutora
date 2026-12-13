@@ -55,10 +55,19 @@
     <tr><td><code>split</code></td><td>Split a clip at an absolute time (out-animations rebased)</td><td><code>cutora split &lt;id&gt; --at 7s</code></td></tr>
     <tr><td><code>move</code></td><td>Move a clip (optionally to another lane)</td><td><code>cutora move &lt;id&gt; --to 12s --track &lt;lane&gt;</code></td></tr>
     <tr><td><code>delete</code></td><td>Delete a clip</td><td><code>cutora delete &lt;id&gt; [--ripple]</code></td></tr>
-    <tr><td><code>keyframe set</code></td><td>Set one keyframe point on a property</td><td><code>cutora keyframe set --clip &lt;id&gt; --prop transform.x --at 2s --value 0.5</code></td></tr>
+    <tr><td><code>keyframe-set</code></td><td>Set one keyframe point on a property</td><td><code>cutora keyframe-set --clip &lt;id&gt; --prop transform.x --at 2s --value 0.5</code></td></tr>
+    <tr><td><code>keyframe-clear</code></td><td>Remove a property's keyframes from a clip</td><td><code>cutora keyframe-clear --clip &lt;id&gt; --prop volume</code></td></tr>
+    <tr><td><code>track-add / track-remove / track-set</code></td><td>Add, remove, or mute/hide/lock/rename a lane</td><td><code>cutora track-add --lane text_manual --name Titles</code></td></tr>
+    <tr><td><code>clip-add</code></td><td>Append a clip to a lane</td><td><code>cutora clip-add --track &lt;lane&gt; --at 0s --duration 4s</code></td></tr>
+    <tr><td><code>effect-attach / effect-set / effect-detach</code></td><td>Attach, tune (validated params), or detach chroma-key, background-blur/remove, grade, gaussian-blur, bloom</td><td><code>cutora effect-set --clip &lt;id&gt; --effect chroma-key --params '{"similarity": 0.4}'</code></td></tr>
+    <tr><td><code>transform / speed / reverse / volume / fade / visible</code></td><td>Static clip properties (speed 0.25–4, volume 0–4, fades in µs)</td><td><code>cutora speed --clip &lt;id&gt; --speed 1.5</code></td></tr>
+    <tr><td><code>text</code></td><td>Set/clear title text (empty clears)</td><td><code>cutora text --clip &lt;id&gt; --text "Hello" --size 64</code></td></tr>
+    <tr><td><code>mask-add / mask-clear</code></td><td>Add a shape mask (circle|rect|linear|mirror|heart|star) with feather, or clear all</td><td><code>cutora mask-add --clip &lt;id&gt; --shape circle --feather 0.3</code></td></tr>
+    <tr><td><code>captions-import</code></td><td>Import SRT cues onto a lane (one clip per cue)</td><td><code>cutora captions-import --track &lt;lane&gt; ./subs.srt</code></td></tr>
+    <tr><td><code>media-remove</code></td><td>Remove an asset from the store-room pool</td><td><code>cutora media-remove &lt;mediaId&gt;</code></td></tr>
     <tr><td><code>undo / redo</code></td><td>Pop the shared undo stack</td><td><code>cutora undo</code></td></tr>
-    <tr><td><code>preview</code></td><td>Composite one frame to PNG (no ffmpeg needed)</td><td><code>cutora preview --at 5s --width 540 --out f.png</code></td></tr>
-    <tr><td><code>export</code></td><td>Encode MP4/WebM with progress + cancel</td><td><code>cutora export --out ep.mp4 --quality high --wait</code></td></tr>
+    <tr><td><code>preview</code></td><td>Composite one frame to PNG (real decode when ffmpeg is present)</td><td><code>cutora preview --at 5s --width 540 --out f.png</code></td></tr>
+    <tr><td><code>export</code></td><td>Encode MP4/WebM with timeline audio mux, progress + cancel</td><td><code>cutora export --out ep.mp4 --quality high --wait</code></td></tr>
     <tr><td><code>draft-import</code></td><td>Convert a timeline draft file (<code>draft_content.json</code>) from another editor into a job</td><td><code>cutora draft-import ./draft_content.json</code></td></tr>
     <tr><td><code>doctor</code></td><td>Project / ffmpeg / GPU checks with fix hints</td><td><code>cutora doctor</code></td></tr>
   </table>

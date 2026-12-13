@@ -57,8 +57,7 @@
     <tr><th>Keys</th><th>Action</th></tr>
     <tr><td><span class="kbd">Space</span>, <span class="kbd">J</span> <span class="kbd">K</span> <span class="kbd">L</span></td><td>Play / pause / shuttle</td></tr>
     <tr><td><span class="kbd">,</span> / <span class="kbd">.</span></td><td>Step one frame backward / forward</td></tr>
-    <tr><td><span class="kbd">S</span> or <span class="kbd">Ctrl</span>+<span class="kbd">B</span></td><td>Split selected clip at playhead (out-animations rebased)</td></tr>
-    <tr><td><span class="kbd">Ctrl</span>+<span class="kbd">D</span></td><td>Duplicate clip (new ids, same material ref)</td></tr>
+    <tr><td><span class="kbd">S</span> or <span class="kbd">Ctrl</span>+<span class="kbd">B</span></td><td>Split selected clip at playhead (keyframes rebased, speed-aware)</td></tr>
     <tr><td><span class="kbd">Delete</span></td><td>Delete (ripple closes the gap when enabled)</td></tr>
     <tr><td><span class="kbd">Ctrl</span>+<span class="kbd">Z</span> / <span class="kbd">Ctrl</span>+<span class="kbd">Y</span></td><td>Undo / redo — same stack as CLI and AI edits</td></tr>
   </table>
@@ -94,12 +93,12 @@
   <p>Sections are generated from the shared params registry — the same definitions the CLI validates. A new property appears in the inspector, CLI and MCP at once:</p>
   <table>
     <tr><th>Section</th><th>Controls</th></tr>
-    <tr><td>Video</td><td>Scale X/Y (linkable), transform X/Y (−1…1, +y up), rotation°, flip H/V, alpha, speed 0.25–4× + curve, reverse, stabilise</td></tr>
-    <tr><td>Audio</td><td>Volume (allows &gt;1, e.g. 1.81), fades in/out, balance/pan, pitch-keep, loudness target</td></tr>
-    <tr><td>Text</td><td>Font, size, colour + alpha, spacing, border, 11-field background, shadow, alignment, path typesetting</td></tr>
-    <tr><td>Effect</td><td>One slider per effect param (e.g. sigma, step, intensity), each keyframable</td></tr>
-    <tr><td>Mask</td><td>Shape (circle/rect/linear/mirror/heart/star), centre, size, rotation, round, feather, expansion, invert, stroke + shadow</td></tr>
-    <tr><td>Speed</td><td>Constant rate vs curve editor (<code>curve_speed</code> points)</td></tr>
+    <tr><td>Video</td><td>Scale X/Y, transform X/Y (−1…1, +y up), rotation°, flip H/V, alpha, speed 0.25–4×, reverse</td></tr>
+    <tr><td>Audio</td><td>Volume 0–4, fades in/out (µs)</td></tr>
+    <tr><td>Text</td><td>Content, size, colour, background, alignment (bitmap title engine, fully offline)</td></tr>
+    <tr><td>Effect</td><td>One slider per effect param (e.g. sigma, exposure, similarity), each validatable</td></tr>
+    <tr><td>Mask</td><td>Shape (circle/rect/linear/mirror/heart/star), centre, size, rotation, round, feather, expansion, invert</td></tr>
+    <tr><td>Speed</td><td>Constant rate 0.25–4× (source mapping stays exact; splits/trims scale with it)</td></tr>
   </table>
   <div class="callout tip"><b>Diamond behaviour.</b> Grey = static (typing writes the static value). Magenta = keyframed at the playhead (typing writes the channel, scrubbing interpolates). Right-click a keyframe dot for easing (line / bezier + shared graph).</div>
 

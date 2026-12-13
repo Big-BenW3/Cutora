@@ -10,6 +10,6 @@ Layout (classic timeline-editor layout, so muscle memory transfers): top bar (me
 
 Branding: light = white `#FFFFFF` + magenta `#E6007A` · dark = black `#0A0A0B` + magenta `#FF2D9A`. No paywall screens exist.
 
-Shortcuts: `Space`/`JKL` transport · `S` or `Ctrl+B` split · `,`/`.` step · `Ctrl+D` duplicate · `Delete` (+ripple) · `Ctrl+Z`/`Ctrl+Y` undo/redo (same stack as CLI + AI).
+Shortcuts: `Space`/`JKL` transport · `S` or `Ctrl+B` split · `,`/`.` step · `Delete` (+ripple) · `Ctrl+Z`/`Ctrl+Y` undo/redo (same stack as CLI + AI).
 
 Full tour, flows and FAQ: [`website/docs/desktop.html`](../../website/docs/desktop.html).

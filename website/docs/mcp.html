@@ -85,8 +85,13 @@
     <tr><td><code>element_trim</code></td><td><code>{id, start?, end?}</code></td><td>Head+tail in one call = one undo step</td></tr>
     <tr><td><code>element_split</code></td><td><code>{id, at}</code></td><td>Left keeps id, right gets a fresh one</td></tr>
     <tr><td><code>element_move</code></td><td><code>{id, to, track?}</code></td><td>Cross-lane moves validated</td></tr>
-    <tr><td><code>track_add / track_remove</code></td><td><code>{type,name?}</code> / <code>{id}</code></td><td>Main lane is protected from removal</td></tr>
-    <tr><td><code>effect_apply / effect_remove</code></td><td><code>{clip, effect_type}</code></td><td>Effect type + params validated against the registry</td></tr>
+    <tr><td><code>track_add / track_remove / track_set</code></td><td><code>{type,name?}</code> / <code>{id}</code> / <code>{id,muted?,hidden?,locked?,name?}</code></td><td>Main lane is protected from removal</td></tr>
+    <tr><td><code>effect_apply / effect_set / effect_remove</code></td><td><code>{clip, effect_type, params?, enabled?}</code></td><td>Params validated + clamped against the registry (chroma-key, background-blur/remove, grade, gaussian-blur, bloom)</td></tr>
+    <tr><td><code>element_set_transform / _speed / _reverse / _volume / _fade / _visible</code></td><td><code>{clip, …}</code></td><td>Static clip properties (speed 0.25–4, volume 0–4)</td></tr>
+    <tr><td><code>element_set_text</code></td><td><code>{clip, text?, size_px?}</code></td><td>Empty text clears; rendered with the bitmap title engine</td></tr>
+    <tr><td><code>mask_add / mask_clear</code></td><td><code>{clip, shape, feather?, invert?}</code></td><td>circle|rect|linear|mirror|heart|star with feather</td></tr>
+    <tr><td><code>captions_import</code></td><td><code>{track, srt}</code></td><td>SRT text → one clip per cue (overlap rejected, never shifted)</td></tr>
+    <tr><td><code>media_remove</code></td><td><code>{id}</code></td><td>Removes the pool entry (dangling refs reported by validate)</td></tr>
     <tr><td><code>keyframe_set / keyframe_clear</code></td><td><code>{clip, property, at, value}</code></td><td>Timeline time; converted to clip-local on write</td></tr>
     <tr><td><code>media_import</code></td><td><code>{path}</code></td><td>Copied into <code>assets/</code>; traversal-safe; placeholder on failure is rolled back</td></tr>
     <tr><td><code>export_start / export_cancel</code></td><td><code>{format,quality,out}</code> / <code>{job}</code></td><td>Background job; cancel deletes partials</td></tr>

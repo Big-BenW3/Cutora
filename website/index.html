@@ -135,7 +135,7 @@ cutora trim &lt;id&gt; --start 6.5s --end 9.5s   # also: 250ms, 9000us, 12f@30, 
 cutora split &lt;id&gt; --at 7s
 cutora move &lt;id&gt; --to 12s [--track &lt;lane&gt;]
 cutora delete &lt;id&gt; [--ripple]  |  cutora undo  |  cutora redo
-cutora keyframe set --clip &lt;id&gt; --prop transform.x --at 2s --value 0.5
+cutora keyframe-set --clip &lt;id&gt; --prop transform.x --at 2s --value 0.5
 cutora preview --at 5s --width 540 --out frame.png
 cutora export --out ep01.mp4 --format mp4 --quality high --wait --stream
 cutora draft-import ./draft_content.json   # timeline draft -&gt; Cutora job
