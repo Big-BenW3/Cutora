@@ -168,6 +168,10 @@ enum Cmd {
         #[arg(long, default_value = "high")] quality: String,
         #[arg(long, default_value_t = 30)] fps: u32,
         #[arg(long, default_value_t = true)] include_audio: bool,
+        /// Render size: canvas|720p|1080p|4k|8k (compositor renders directly).
+        #[arg(long, default_value = "canvas")] size: String,
+        /// Post-encode upscale when size > canvas: none|lanczos|waifu2x|realesrgan.
+        #[arg(long, default_value = "none")] upscale: String,
         /// Wait for completion and stream NDJSON progress.
         #[arg(long, default_value_t = false)] wait: bool,
     },
@@ -684,12 +688,29 @@ fn dispatch(cli: Cli) -> Result<(), (i32, String)> {
             out_json(cli.json, serde_json::json!({"ok": true, "out": out.display().to_string()}), format!("preview {at}s -> {}", out.display()));
             Ok(())
         }
-        Cmd::Export { out, format, quality, fps, include_audio, wait } => {
+        Cmd::Export { out, format, quality, fps, include_audio, size, upscale, wait } => {
             let b = cutora_persist::load_bundle(&cli.dir).map_err(|e| (4, e.to_string()))?;
             let fmt = match format.as_str() { "webm" => cutora_export::ExportFormat::WebM, _ => cutora_export::ExportFormat::Mp4 };
             let qual = match quality.as_str() { "low" => cutora_export::ExportQuality::Low, "medium" => cutora_export::ExportQuality::Medium, "very_high" => cutora_export::ExportQuality::VeryHigh, _ => cutora_export::ExportQuality::High };
-            let width = b.project.canvas.width;
-            let height = b.project.canvas.height;
+            let target_size = cutora_export::ExportSize::parse(&size)
+                .ok_or((2, "bad --size (fix: use canvas|720p|1080p|4k|8k)".to_owned()))?;
+            let (target_w, target_h) = target_size.dimensions(b.project.canvas.width, b.project.canvas.height);
+            let upscaler = if upscale.eq_ignore_ascii_case("none") {
+                None
+            } else {
+                Some(cutora_export::Upscaler::parse(&upscale).map_err(|e| (2, e.to_string()))?)
+            };
+            // Upscale post-pass only when growing: render at canvas, then scale up.
+            // Otherwise the compositor renders directly at the target size.
+            let canvas = (b.project.canvas.width.max(1), b.project.canvas.height.max(1));
+            let (width, height, needs_upscale) = match &upscaler {
+                Some(_) if (target_w, target_h) != canvas => (canvas.0, canvas.1, true),
+                Some(_) => {
+                    eprintln!("note: --upscale with --size canvas is a no-op (already at canvas size)");
+                    (target_w, target_h, false)
+                }
+                None => (target_w, target_h, false),
+            };
             let duration = b.project.duration_us.max(1);
             let scene = b.scenes.iter().find(|s| s.is_main).ok_or((4, "no main scene".to_owned()))?;
             let step_us = 1_000_000i64 / fps.max(1) as i64;
@@ -708,20 +729,16 @@ fn dispatch(cli: Cli) -> Result<(), (i32, String)> {
             } else {
                 None
             };
-            // When muxing audio, encode video to a temp file first.
-            let (video_out, final_out) = match &audio_pcm {
-                Some(_) => {
-                    let mut tmp = out.clone();
-                    let ext = match fmt {
-                        cutora_export::ExportFormat::WebM => "video.tmp.webm",
-                        _ => "video.tmp.mp4",
-                    };
-                    tmp.set_extension(ext);
-                    (tmp, Some(out.clone()))
-                }
-                None => (out.clone(), None),
+            // Stage 1: always encode video-only to a temp file; post passes
+            // (upscale, audio mux) then produce the final output.
+            let mut stage = out.clone();
+            let stage_ext = match fmt {
+                cutora_export::ExportFormat::WebM => "video.stage.webm",
+                _ => "video.stage.mp4",
             };
-            let opts = cutora_export::ExportOptions { format: fmt, quality: qual, fps, include_audio, width, height, out: video_out.clone() };
+            stage.set_extension(stage_ext);
+            let video_tmp = stage.clone();
+            let opts = cutora_export::ExportOptions { format: fmt, quality: qual, fps, include_audio, width, height, out: video_tmp.clone() };
             // Stream frames one at a time (never buffer the whole timeline).
             let n_frames = ((duration + step_us - 1) / step_us).max(1) as usize;
             let frames = (0..n_frames).map({
@@ -759,26 +776,73 @@ fn dispatch(cli: Cli) -> Result<(), (i32, String)> {
                     println!("{}", serde_json::json!({"pct": pct, "eta_s": eta}));
                 }
             });
-            // Mux audio when present (video-only file is replaced by the muxed output).
-            let result = match (result.success, &audio_pcm, &final_out) {
-                (true, Some((pcm, rate)), Some(final_path)) => {
-                    let ffmpeg = which_ffmpeg().ok_or((4, "ffmpeg not found (fix: install ffmpeg or set CUTORA_FFMPEG_BIN)".to_owned())).map_err(|e| e)?;
-                    match cutora_export::mux_audio(&ffmpeg, &video_out, pcm, *rate, final_path) {
-                        Ok(()) => cutora_export::ExportResult {
+            // Stage 2+3: upscale post-pass, then audio mux. Each stage replaces
+            // the working file; temps are deleted as we go.
+            let result = match result.success {
+                false => result,
+                true => {
+                    // Encode succeeded, so ffmpeg exists (encode fails
+                    // otherwise with FfmpegNotFound).
+                    let ffmpeg = which_ffmpeg().ok_or((
+                        4,
+                        "ffmpeg not found (fix: install ffmpeg or set CUTORA_FFMPEG_BIN)".to_owned(),
+                    ))?;
+                    let mut cur = video_tmp.clone();
+                    let mut staged_error: Option<String> = None;
+                    if needs_upscale {
+                        if let Some(up) = upscaler {
+                            let mut scaled = out.clone();
+                            scaled.set_extension(match fmt {
+                                cutora_export::ExportFormat::WebM => "video.upscaled.webm",
+                                _ => "video.upscaled.mp4",
+                            });
+                            match cutora_export::upscale_video(&ffmpeg, &up, &cur, target_w, target_h, fps, &scaled) {
+                                Ok(()) => {
+                                    if cur != scaled {
+                                        let _ = std::fs::remove_file(&cur);
+                                    }
+                                    cur = scaled;
+                                }
+                                Err(e) => staged_error = Some(e.to_string()),
+                            }
+                        }
+                    }
+                    if staged_error.is_none() {
+                        match &audio_pcm {
+                            Some((pcm, rate)) => {
+                                match cutora_export::mux_audio(&ffmpeg, &cur, pcm, *rate, &out) {
+                                    Ok(()) => {
+                                        if cur != out {
+                                            let _ = std::fs::remove_file(&cur);
+                                        }
+                                    }
+                                    Err(e) => staged_error = Some(e.to_string()),
+                                }
+                            }
+                            None => {
+                                if cur != out {
+                                    if let Err(e) = std::fs::rename(&cur, &out) {
+                                        staged_error = Some(format!("move to output failed: {e}"));
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    match staged_error {
+                        None => cutora_export::ExportResult {
                             success: true,
-                            output: Some(final_path.clone()),
+                            output: Some(out.clone()),
                             error: None,
                             cancelled: false,
                         },
-                        Err(e) => cutora_export::ExportResult {
+                        Some(error) => cutora_export::ExportResult {
                             success: false,
                             output: None,
-                            error: Some(e.to_string()),
+                            error: Some(error),
                             cancelled: false,
                         },
                     }
                 }
-                _ => result,
             };
             out_json(
                 cli.json,

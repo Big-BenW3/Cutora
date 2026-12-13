@@ -78,7 +78,7 @@ pub fn all_tools() -> Vec<ToolDef> {
         tool("keyframe_set", "Set one keyframe point", serde_json::json!({"clip": id_prop(), "property": {"type": "string"}, "at": time_prop(), "value": {"type": "number"}}), &["clip", "property", "at", "value"], true),
         tool("keyframe_clear", "Remove a property's keyframes from a clip", serde_json::json!({"clip": id_prop(), "property": {"type": "string"}}), &["clip", "property"], true),
         tool("media_import", "Copy a file into assets/ and register it (returns mediaId)", serde_json::json!({"path": {"type": "string"}}), &["path"], true),
-        tool("export_start", "Encode timeline to MP4/WebM (returns jobId, poll export_status)", serde_json::json!({"format": {"type": "string"}, "quality": {"type": "string"}, "out": {"type": "string"}}), &["out"], true),
+        tool("export_start", "Encode timeline to MP4/WebM with audio mux, optional size + upscale (returns jobId, poll export_status)", serde_json::json!({"format": {"type": "string"}, "quality": {"type": "string"}, "fps": {"type": "integer", "description": "Output fps"}, "size": {"type": "string", "description": "canvas|720p|1080p|4k|8k"}, "upscale": {"type": "string", "description": "none|lanczos|waifu2x|realesrgan"}, "out": {"type": "string"}}), &["out"], true),
         tool("export_cancel", "Cancel a running export (deletes partial output)", serde_json::json!({"job": {"type": "integer"}}), &["job"], true),
         tool("checkpoint_restore", "Roll back to a checkpoint label", serde_json::json!({"label": {"type": "string"}}), &["label"], true),
         tool("undo", "Undo last change (pops the same stack as desktop Ctrl+Z)", serde_json::json!({}), &[], true),

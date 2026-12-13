@@ -236,7 +236,7 @@ impl McpSession {
             "keyframe_set" => format!("keyframe {}.{} at {} = {}", seg_label("clip"), t("property"), t("at"), t("value")),
             "keyframe_clear" => format!("clear {}.{} keyframes", seg_label("clip"), t("property")),
             "media_import" => format!("import {} into assets/", t("path")),
-            "export_start" => format!("export to {} ({} {})", t("out"), t("format"), t("quality")),
+            "export_start" => format!("export to {} ({} {} {} {})", t("out"), t("format"), t("quality"), t("size"), t("upscale")),
             "export_cancel" => format!("cancel export job {}", t("job")),
             "checkpoint_restore" => format!("restore checkpoint {}", t("label")),
             "undo" => "undo last change".to_owned(),
@@ -1105,9 +1105,33 @@ impl McpSession {
             }
         })?;
         let scene_id = scene.id.clone();
-        let width = bundle.project.canvas.width;
-        let height = bundle.project.canvas.height;
-        let fps = bundle.project.fps.max(1.0) as u32;
+        let target_size = args
+            .get("size")
+            .and_then(|v| v.as_str())
+            .map(cutora_export::ExportSize::parse)
+            .unwrap_or(Some(cutora_export::ExportSize::Canvas))
+            .ok_or_else(|| McpError::InvalidParams {
+                method: "tools/call".into(),
+                message: "bad size".into(),
+                fix: "use canvas|720p|1080p|4k|8k".into(),
+            })?;
+        let (target_w, target_h) =
+            target_size.dimensions(bundle.project.canvas.width, bundle.project.canvas.height);
+        let upscaler = match args.get("upscale").and_then(|v| v.as_str()).unwrap_or("none") {
+            s if s.eq_ignore_ascii_case("none") => None,
+            s => Some(cutora_export::Upscaler::parse(s).map_err(|e| McpError::InvalidParams {
+                method: "tools/call".into(),
+                message: e.to_string(),
+                fix: "use none|lanczos|waifu2x|realesrgan".into(),
+            })?),
+        };
+        let canvas = (bundle.project.canvas.width.max(1), bundle.project.canvas.height.max(1));
+        let (width, height, needs_upscale) = match &upscaler {
+            Some(_) if (target_w, target_h) != canvas => (canvas.0, canvas.1, true),
+            _ => (target_w, target_h, false),
+        };
+        let fps = args.get("fps").and_then(|v| v.as_u64()).unwrap_or(bundle.project.fps.max(1.0) as u64) as u32;
+        let fps = fps.max(1);
         let duration = bundle.project.duration_us.max(1);
         // Real decode backend (FFmpeg when present, stub otherwise).
         let lib = std::sync::Arc::new(cutora_compositor::MediaLibrary::new(
@@ -1151,15 +1175,14 @@ impl McpSession {
         let pcm = cutora_audio::mix_timeline_stereo(&bundle, &provider, 0, duration, cutora_media::MIX_RATE);
         let audio: Option<(Vec<f32>, u32)> =
             if pcm.iter().any(|&v| v.abs() > 0.001) { Some((pcm, cutora_media::MIX_RATE)) } else { None };
-        // When audio is present, encode video to a temp file then mux.
-        let (video_out, final_out): (PathBuf, Option<PathBuf>) = match &audio {
-            Some(_) => {
-                let mut tmp = PathBuf::from(&out);
-                tmp.set_extension("video.tmp.mp4");
-                (tmp, Some(PathBuf::from(&out)))
-            }
-            None => (PathBuf::from(&out), None),
-        };
+        // Stage 1: always encode video-only to a temp file; post passes
+        // (upscale, audio mux) then produce the final output.
+        let mut stage = PathBuf::from(&out);
+        stage.set_extension(match fmt {
+            cutora_export::ExportFormat::WebM => "video.stage.webm",
+            _ => "video.stage.mp4",
+        });
+        let video_tmp = stage.clone();
         let opts = cutora_export::ExportOptions {
             format: fmt,
             quality: qual,
@@ -1167,7 +1190,7 @@ impl McpSession {
             include_audio: true,
             width,
             height,
-            out: video_out.clone(),
+            out: video_tmp.clone(),
         };
         // Stream frames lazily (see encode_rawvideo): flat memory by design.
         let step_us = 1_000_000i64 / fps.max(1) as i64;
@@ -1219,21 +1242,75 @@ impl McpSession {
                     *guard = (p, e);
                 }
             });
-            // Mux audio on the worker thread so export_status sees the final path.
+            // Post passes on the worker thread so export_status sees the final path:
+            // upscale first, then audio mux. Each stage replaces the working file.
             if res.success {
-                if let (Some((pcm, rate)), Some(final_path)) = (audio, final_out) {
-                    if let Some(ffmpeg) = which_ffmpeg() {
-                        let video_path = res.output.clone().unwrap_or(video_out);
-                        match cutora_export::mux_audio(&ffmpeg, &video_path, &pcm, rate, &final_path) {
-                            Ok(()) => {
-                                res.output = Some(final_path);
-                            }
-                            Err(e) => {
-                                res.success = false;
-                                res.output = None;
-                                res.error = Some(e.to_string());
+                let final_path = PathBuf::from(&out);
+                let ffmpeg = which_ffmpeg();
+                let mut cur = res.output.clone().unwrap_or(video_tmp);
+                let mut staged_error: Option<String> = None;
+                if needs_upscale {
+                    match (upscaler, ffmpeg.clone()) {
+                        (Some(up), Some(ff)) => {
+                            let mut scaled = final_path.clone();
+                            scaled.set_extension(match fmt {
+                                cutora_export::ExportFormat::WebM => "video.upscaled.webm",
+                                _ => "video.upscaled.mp4",
+                            });
+                            match cutora_export::upscale_video(&ff, &up, &cur, target_w, target_h, fps, &scaled) {
+                                Ok(()) => {
+                                    if cur != scaled {
+                                        let _ = std::fs::remove_file(&cur);
+                                    }
+                                    cur = scaled;
+                                }
+                                Err(e) => staged_error = Some(e.to_string()),
                             }
                         }
+                        (Some(_), None) => {
+                            staged_error = Some(
+                                "ffmpeg not found (fix: install ffmpeg or set CUTORA_FFMPEG_BIN)".to_owned(),
+                            );
+                        }
+                        (None, _) => {}
+                    }
+                }
+                if staged_error.is_none() {
+                    match audio {
+                        Some((pcm, rate)) => match ffmpeg {
+                            Some(ff) => {
+                                match cutora_export::mux_audio(&ff, &cur, &pcm, rate, &final_path) {
+                                    Ok(()) => {
+                                        if cur != final_path {
+                                            let _ = std::fs::remove_file(&cur);
+                                        }
+                                    }
+                                    Err(e) => staged_error = Some(e.to_string()),
+                                }
+                            }
+                            None => {
+                                staged_error = Some(
+                                    "ffmpeg not found (fix: install ffmpeg or set CUTORA_FFMPEG_BIN)".to_owned(),
+                                );
+                            }
+                        },
+                        None => {
+                            if cur != final_path {
+                                if let Err(e) = std::fs::rename(&cur, &final_path) {
+                                    staged_error = Some(format!("move to output failed: {e}"));
+                                }
+                            }
+                        }
+                    }
+                }
+                match staged_error {
+                    None => {
+                        res.output = Some(final_path);
+                    }
+                    Some(error) => {
+                        res.success = false;
+                        res.output = None;
+                        res.error = Some(error);
                     }
                 }
             }
