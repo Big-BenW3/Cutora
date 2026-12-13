@@ -6,6 +6,11 @@
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 
+pub mod cpu;
+mod resolve_passes;
+
+pub use cpu::{BackgroundMode, ChromaParams, GradeParams, apply_blur, apply_grade, chroma_alpha, composite_background, despill};
+
 /// Stable effect shader id.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct ShaderId(pub u32);
@@ -105,20 +110,37 @@ pub fn resolve_effect_passes(
 }
 
 fn resolve_build_passes(
-    _build: &str,
-    _params: &[(String, f64)],
-    _registry: &ShaderRegistry,
+    build: &str,
+    params: &[(String, f64)],
+    registry: &ShaderRegistry,
 ) -> EffectResult<Vec<Pass>> {
-    Err(EffectsError::Effect("unknown".to_owned(), "build_passes not wired".to_owned()))
+    match build {
+        "blur_hv" => crate::resolve_passes::blur_passes(
+            &EffectDefinition {
+                effect_type: "gaussian-blur".into(),
+                name: "Gaussian Blur".into(),
+                keywords: vec![],
+                params: vec![],
+                passes: None,
+                build_passes: None,
+            },
+            params,
+            registry,
+        ),
+        other => Err(EffectsError::Effect(
+            other.to_owned(),
+            "unknown build_passes (fix: use blur_hv or a static pass list)".to_owned(),
+        )),
+    }
 }
 
-/// Built-in effect catalogue (V1 subset).
+/// Built-in effect catalogue (V1: blur, bloom, chroma-key, background, grade).
 pub fn builtin_definitions() -> Vec<EffectDefinition> {
     vec![
         EffectDefinition {
             effect_type: "gaussian-blur".to_owned(),
             name: "Gaussian Blur".to_owned(),
-            keywords: vec!["blur".to_owned()],
+            keywords: vec!["blur".to_owned(), "soften".to_owned()],
             params: vec![
                 ParamDef::Number { key: "sigma".into(), default: 8.0, min: 0.0, max: 64.0, step: 0.5 },
                 ParamDef::Number { key: "step".into(), default: 2.0, min: 1.0, max: 4.0, step: 1.0 },
@@ -130,7 +152,10 @@ pub fn builtin_definitions() -> Vec<EffectDefinition> {
             effect_type: "bloom".to_owned(),
             name: "Bloom".to_owned(),
             keywords: vec!["glow".to_owned()],
-            params: vec![],
+            params: vec![
+                ParamDef::Number { key: "strength".into(), default: 0.6, min: 0.0, max: 1.0, step: 0.05 },
+                ParamDef::Number { key: "radius".into(), default: 8.0, min: 0.0, max: 32.0, step: 0.5 },
+            ],
             passes: Some(vec![
                 Pass { shader: ShaderId(1), uniforms: vec![("extract".into(), vec![1.0])] },
                 Pass { shader: ShaderId(2), uniforms: vec![("blur_h".into(), vec![4.0, 2.0])] },
@@ -139,5 +164,115 @@ pub fn builtin_definitions() -> Vec<EffectDefinition> {
             ]),
             build_passes: None,
         },
+        EffectDefinition {
+            effect_type: "chroma-key".to_owned(),
+            name: "Chroma Key".to_owned(),
+            keywords: vec!["green".to_owned(), "screen".to_owned(), "key".to_owned()],
+            params: vec![
+                ParamDef::Colour { key: "key".into(), default: [0.0, 1.0, 0.0, 1.0] },
+                ParamDef::Number { key: "similarity".into(), default: 0.4, min: 0.0, max: 1.0, step: 0.01 },
+                ParamDef::Number { key: "smoothness".into(), default: 0.15, min: 0.0, max: 1.0, step: 0.01 },
+                ParamDef::Number { key: "spill".into(), default: 0.5, min: 0.0, max: 1.0, step: 0.01 },
+            ],
+            passes: Some(vec![
+                Pass { shader: ShaderId(20), uniforms: vec![("key".into(), vec![0.0, 1.0, 0.0])] },
+            ]),
+            build_passes: None,
+        },
+        EffectDefinition {
+            effect_type: "background-blur".to_owned(),
+            name: "Background Blur".to_owned(),
+            keywords: vec!["background".to_owned(), "portrait".to_owned(), "blur".to_owned()],
+            params: vec![
+                ParamDef::Number { key: "similarity".into(), default: 0.4, min: 0.0, max: 1.0, step: 0.01 },
+                ParamDef::Number { key: "smoothness".into(), default: 0.15, min: 0.0, max: 1.0, step: 0.01 },
+                ParamDef::Number { key: "sigma".into(), default: 12.0, min: 0.0, max: 64.0, step: 0.5 },
+            ],
+            passes: Some(vec![
+                Pass { shader: ShaderId(20), uniforms: vec![("key".into(), vec![0.0, 1.0, 0.0])] },
+                Pass { shader: ShaderId(21), uniforms: vec![("sigma".into(), vec![12.0])] },
+            ]),
+            build_passes: None,
+        },
+        EffectDefinition {
+            effect_type: "background-remove".to_owned(),
+            name: "Background Remove".to_owned(),
+            keywords: vec!["background".to_owned(), "remove".to_owned(), "transparent".to_owned()],
+            params: vec![
+                ParamDef::Number { key: "similarity".into(), default: 0.4, min: 0.0, max: 1.0, step: 0.01 },
+                ParamDef::Number { key: "smoothness".into(), default: 0.15, min: 0.0, max: 1.0, step: 0.01 },
+            ],
+            passes: Some(vec![
+                Pass { shader: ShaderId(20), uniforms: vec![("key".into(), vec![0.0, 1.0, 0.0])] },
+            ]),
+            build_passes: None,
+        },
+        EffectDefinition {
+            effect_type: "grade".to_owned(),
+            name: "Colour Grade".to_owned(),
+            keywords: vec!["color".to_owned(), "grade".to_owned(), "exposure".to_owned()],
+            params: vec![
+                ParamDef::Number { key: "exposure".into(), default: 0.0, min: -3.0, max: 3.0, step: 0.1 },
+                ParamDef::Number { key: "contrast".into(), default: 1.0, min: 0.0, max: 2.0, step: 0.05 },
+                ParamDef::Number { key: "saturation".into(), default: 1.0, min: 0.0, max: 2.0, step: 0.05 },
+                ParamDef::Number { key: "warmth".into(), default: 0.0, min: -1.0, max: 1.0, step: 0.05 },
+            ],
+            passes: Some(vec![
+                Pass { shader: ShaderId(30), uniforms: vec![("grade".into(), vec![0.0, 1.0, 1.0, 0.0])] },
+            ]),
+            build_passes: None,
+        },
     ]
+}
+
+/// Strip the `effect:` prefix callers use (`effect:chroma-key` -> `chroma-key`).
+#[must_use]
+pub fn normalize_effect_id(id: &str) -> &str {
+    id.strip_prefix("effect:").unwrap_or(id)
+}
+
+/// Find a built-in definition by id (prefix-tolerant).
+#[must_use]
+pub fn lookup_builtin(effect_id: &str) -> Option<EffectDefinition> {
+    let want = normalize_effect_id(effect_id);
+    builtin_definitions().into_iter().find(|d| d.effect_type == want)
+}
+
+/// Validate + clamp a param map against its definition.
+/// Unknown keys are dropped; out-of-range numbers are clamped to [min, max].
+#[must_use]
+pub fn validate_params(
+    def: &EffectDefinition,
+    params: &std::collections::HashMap<String, f64>,
+) -> std::collections::HashMap<String, f64> {
+    let mut out = std::collections::HashMap::new();
+    for p in &def.params {
+        match p {
+            ParamDef::Number { key, default, min, max, .. } => {
+                let v = params.get(key).copied().unwrap_or(*default);
+                out.insert(key.clone(), v.clamp(*min, *max));
+            }
+            ParamDef::Boolean { key, default } => {
+                // Booleans arrive as 0.0/1.0 in the generic map.
+                let v = params.get(key).copied().unwrap_or(if *default { 1.0 } else { 0.0 });
+                out.insert(key.clone(), if v >= 0.5 { 1.0 } else { 0.0 });
+            }
+            ParamDef::Colour { key, default } => {
+                // Packed as 4 keys `<key>_r/g/b/a`; keep scalar sentinel here.
+                let _ = (key, default);
+            }
+            ParamDef::Select { key, default, options } => {
+                let _ = (options, default);
+                // Selects are validated at the surface; keep default sentinel.
+                out.insert(key.clone(), 0.0);
+            }
+        }
+    }
+    // Preserve colour channel keys (key_r/g/b/a, etc.) verbatim, clamped 0..1.
+    for (k, v) in params {
+        if k.ends_with("_r") || k.ends_with("_g") || k.ends_with("_b") || k.ends_with("_a") {
+            out.insert(k.clone(), v.clamp(0.0, 1.0));
+        }
+    }
+    out
 }
