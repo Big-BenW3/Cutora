@@ -62,6 +62,178 @@ impl TimeRange {
     }
 }
 
+/// 2D clip transform in NDC space (centre-origin, +y up).
+/// Stored per-segment; animated via keyframes on `transform.x`, etc.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Transform2D {
+    /// NDC x (-1 left .. 1 right).
+    pub x: f32,
+    /// NDC y (-1 bottom .. 1 top).
+    pub y: f32,
+    /// Scale factors.
+    pub scale_x: f32,
+    /// Scale Y.
+    pub scale_y: f32,
+    /// Rotation degrees clockwise.
+    pub rotation_deg: f32,
+    /// Mirror flags.
+    pub flip_h: bool,
+    /// Mirror vertical.
+    pub flip_v: bool,
+    /// Opacity 0..1.
+    pub alpha: f32,
+}
+
+impl Default for Transform2D {
+    fn default() -> Self {
+        Self {
+            x: 0.0,
+            y: 0.0,
+            scale_x: 1.0,
+            scale_y: 1.0,
+            rotation_deg: 0.0,
+            flip_h: false,
+            flip_v: false,
+            alpha: 1.0,
+        }
+    }
+}
+
+fn default_speed() -> f32 {
+    1.0
+}
+
+/// One effect instance on a clip (V1: chroma-key, background, grade, blur, bloom).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct EffectInstance {
+    /// Effect id, e.g. `chroma-key`, `background-blur`, `grade`, `gaussian-blur`, `bloom`.
+    #[serde(default)]
+    pub effect_id: String,
+    /// Numeric params (validated against the definition at dispatch time).
+    #[serde(default)]
+    pub params: std::collections::HashMap<String, f64>,
+    /// Disabled effects stay stored but are skipped at render.
+    #[serde(default = "default_enabled")]
+    pub enabled: bool,
+}
+
+fn default_enabled() -> bool {
+    true
+}
+
+impl Default for EffectInstance {
+    fn default() -> Self {
+        Self {
+            effect_id: String::new(),
+            params: std::collections::HashMap::new(),
+            enabled: true,
+        }
+    }
+}
+
+/// One mask instance on a clip (shape + feather + invert).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct MaskInstance {
+    /// Shape name: `circle` | `rect` | `linear` | `mirror` | `heart` | `star`.
+    #[serde(default = "default_mask_shape")]
+    pub shape: String,
+    /// Normalised centre (0..1).
+    pub center_x: f32,
+    /// Normalised centre Y.
+    pub center_y: f32,
+    /// Normalised size (0..1+).
+    pub width: f32,
+    /// Normalised height.
+    pub height: f32,
+    /// Rotation degrees.
+    pub rotation: f32,
+    /// Corner radius 0..1 (rect only).
+    pub round_corner: f32,
+    /// Feather 0..1 (soft edge).
+    pub feather: f32,
+    /// Expansion -1..1 (grow/shrink).
+    pub expansion: f32,
+    /// Invert mask.
+    pub invert: bool,
+    /// Disabled masks stay stored but are skipped at render.
+    #[serde(default = "default_enabled")]
+    pub enabled: bool,
+}
+
+fn default_mask_shape() -> String {
+    "rect".to_owned()
+}
+
+impl Default for MaskInstance {
+    fn default() -> Self {
+        Self {
+            shape: default_mask_shape(),
+            center_x: 0.5,
+            center_y: 0.5,
+            width: 1.0,
+            height: 1.0,
+            rotation: 0.0,
+            round_corner: 0.0,
+            feather: 0.0,
+            expansion: 0.0,
+            invert: false,
+            enabled: true,
+        }
+    }
+}
+
+/// Text / caption content stored on text segments (and text materials).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct TextContent {
+    /// UTF-8 text (may contain newlines).
+    #[serde(default)]
+    pub text: String,
+    /// Font id (resolved by textgfx; empty = default bundled font).
+    #[serde(default)]
+    pub font_id: String,
+    /// Size in px at 1080p canvas height.
+    #[serde(default = "default_text_size")]
+    pub size_px: f32,
+    /// RGBA 0..1.
+    #[serde(default = "default_white")]
+    pub color: [f32; 4],
+    /// Background RGBA 0..1 (a=0 transparent).
+    #[serde(default)]
+    pub background: [f32; 4],
+    /// `left` | `center` | `right`.
+    #[serde(default = "default_center")]
+    pub align: String,
+}
+
+fn default_text_size() -> f32 {
+    64.0
+}
+
+fn default_white() -> [f32; 4] {
+    [1.0, 1.0, 1.0, 1.0]
+}
+
+fn default_center() -> String {
+    "center".to_owned()
+}
+
+impl Default for TextContent {
+    fn default() -> Self {
+        Self {
+            text: String::new(),
+            font_id: String::new(),
+            size_px: default_text_size(),
+            color: default_white(),
+            background: [0.0, 0.0, 0.0, 0.0],
+            align: default_center(),
+        }
+    }
+}
+
 /// One clip on a lane.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -89,6 +261,30 @@ pub struct Segment {
     /// Group id or empty.
     #[serde(default)]
     pub group_id: String,
+    /// 2D transform (keyframable via `transform.x`, `transform.y`, ...).
+    #[serde(default)]
+    pub transform: Transform2D,
+    /// Playback speed 0.25..4 (1 = normal). Applied with source retiming.
+    #[serde(default = "default_speed")]
+    pub speed: f32,
+    /// Play source backwards.
+    #[serde(default)]
+    pub reverse: bool,
+    /// Effect stack in order (chroma-key, background, grade, blur, bloom...).
+    #[serde(default)]
+    pub effects: Vec<EffectInstance>,
+    /// Mask stack in order.
+    #[serde(default)]
+    pub masks: Vec<MaskInstance>,
+    /// Text content for text/manual + text/auto lanes.
+    #[serde(default)]
+    pub text: Option<TextContent>,
+    /// Audio/video fade in duration us.
+    #[serde(default)]
+    pub fade_in_us: i64,
+    /// Fade out duration us.
+    #[serde(default)]
+    pub fade_out_us: i64,
 }
 
 impl Default for Segment {
@@ -104,6 +300,14 @@ impl Default for Segment {
             render_index: 0,
             keyframes: Vec::new(),
             group_id: String::new(),
+            transform: Transform2D::default(),
+            speed: 1.0,
+            reverse: false,
+            effects: Vec::new(),
+            masks: Vec::new(),
+            text: None,
+            fade_in_us: 0,
+            fade_out_us: 0,
         }
     }
 }

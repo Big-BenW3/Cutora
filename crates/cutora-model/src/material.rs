@@ -27,12 +27,18 @@ pub struct Material {
     pub id: String,
     /// Kind.
     pub kind: MaterialKind,
-    /// Relative path under assets/ (never absolute).
+    /// Relative path under assets/ (never absolute; empty for text/sticker).
     pub path: String,
     /// Duration us (0 when unknown).
     pub duration_us: i64,
     /// Display name.
     pub name: String,
+    /// Frame rate for video/image sequences (None when unknown).
+    #[serde(default)]
+    pub fps: Option<f32>,
+    /// Inline content for text materials (SRT body or plain text).
+    #[serde(default)]
+    pub content: String,
 }
 
 impl Default for Material {
@@ -43,6 +49,8 @@ impl Default for Material {
             path: String::new(),
             duration_us: 0,
             name: String::new(),
+            fps: None,
+            content: String::new(),
         }
     }
 }

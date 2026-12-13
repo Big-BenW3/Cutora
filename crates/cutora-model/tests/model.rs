@@ -38,6 +38,7 @@ fn blank_bundle() -> ProjectBundle {
                     keyframes: Vec::new(),
                     group_id: String::new(),
                     extra_refs: Vec::new(),
+                    ..Default::default()
                 }],
                 muted: false,
                 hidden: false,
@@ -51,6 +52,7 @@ fn blank_bundle() -> ProjectBundle {
             path: "assets/video/a.mp4".to_owned(),
             duration_us: 10_000_000,
             name: "a.mp4".to_owned(),
+            ..Default::default()
         }],
     }
 }
@@ -119,6 +121,13 @@ fn segment_defaults() {
     assert!(seg.extra_refs.is_empty());
     assert!(seg.keyframes.is_empty());
     assert!(seg.group_id.is_empty());
+    assert_eq!(seg.transform.alpha, 1.0);
+    assert_eq!(seg.transform.scale_x, 1.0);
+    assert_eq!(seg.speed, 1.0);
+    assert!(!seg.reverse);
+    assert!(seg.effects.is_empty());
+    assert!(seg.masks.is_empty());
+    assert!(seg.text.is_none());
 }
 
 #[test]
