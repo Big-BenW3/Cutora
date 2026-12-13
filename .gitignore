@@ -1,0 +1,26 @@
+# Rust build output
+/target/
+**/target/
+target/
+
+# Atomic-save staging files (never commit partials)
+*.tmp
+*.staging-*
+*.part
+
+# Runtime job state (per-machine, per-session)
+.lock
+.bak/
+previews/
+
+# Editor / OS noise
+.DS_Store
+Thumbs.db
+*.swp
+*~
+.vscode/
+.idea/
+
+# Env with secrets / local tool paths (never commit tokens)
+.env
+CUTORA_FFMPEG_BIN.local

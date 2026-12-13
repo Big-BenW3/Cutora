@@ -1,0 +1,49 @@
+[workspace]
+resolver = "3"
+members = ["apps/*", "crates/*"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.85"
+license = "MIT"
+
+[workspace.dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+thiserror = "2"
+uuid = { version = "1", features = ["v4", "serde"] }
+clap = { version = "4", features = ["derive"] }
+tokio = { version = "1", features = ["full"] }
+tracing = "0.1"
+tempfile = "3"
+libloading = "0.8"
+wgpu = "0.20"
+image = "0.25"
+
+cutora-time = { version = "0.1.0", path = "crates/cutora-time" }
+cutora-model = { version = "0.1.0", path = "crates/cutora-model" }
+cutora-persist = { version = "0.1.0", path = "crates/cutora-persist" }
+cutora-editor = { version = "0.1.0", path = "crates/cutora-editor" }
+cutora-actions = { version = "0.1.0", path = "crates/cutora-actions" }
+cutora-media = { version = "0.1.0", path = "crates/cutora-media" }
+cutora-gpu = { version = "0.1.0", path = "crates/cutora-gpu" }
+cutora-effects = { version = "0.1.0", path = "crates/cutora-effects" }
+cutora-mcp = { version = "0.1.0", path = "crates/cutora-mcp" }
+cutora-masks = { version = "0.1.0", path = "crates/cutora-masks" }
+cutora-compositor = { version = "0.1.0", path = "crates/cutora-compositor" }
+cutora-export = { version = "0.1.0", path = "crates/cutora-export" }
+cutora-params = { version = "0.1.0", path = "crates/cutora-params" }
+cutora-animation = { version = "0.1.0", path = "crates/cutora-animation" }
+cutora-audio = { version = "0.1.0", path = "crates/cutora-audio" }
+cutora-textgfx = { version = "0.1.0", path = "crates/cutora-textgfx" }
+cutora-desktop = { version = "0.1.0", path = "apps/desktop" }
+
+[workspace.lints.rust]
+unsafe_code = "warn"
+missing_docs = "warn"
+
+[workspace.lints.clippy]
+pedantic = { level = "warn", priority = -1 }
+unwrap_used = "warn"
+expect_used = "warn"
