@@ -1,10 +1,9 @@
 //! resolve_passes wiring: big blur -> H+V iterations with u_step<=4, effective sigma x sqrt(N).
 
 use crate::{EffectDefinition, EffectResult, Pass, ShaderId, ShaderRegistry};
-use crate::ParamDef;
 
 /// Resolve a Gaussian blur into H+V passes with iteration count for sigma>10.
-pub fn blur_passes(def: &EffectDefinition, params: &[(String, f64)], registry: &ShaderRegistry) -> EffectResult<Vec<Pass>> {
+pub fn blur_passes(_def: &EffectDefinition, params: &[(String, f64)], _registry: &ShaderRegistry) -> EffectResult<Vec<Pass>> {
     let sigma = param_f64(params, "sigma", 8.0);
     let step = param_f64(params, "step", 2.0).clamp(1.0, 4.0) as u32;
     // effective sigma = per-pass sigma x sqrt(N); target per-pass sigma <= 10.

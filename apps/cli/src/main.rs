@@ -679,9 +679,10 @@ fn dispatch(cli: Cli) -> Result<(), (i32, String)> {
             // Audio mix upfront (offline, flat memory: one PCM buffer for the timeline).
             let audio_pcm: Option<(Vec<f32>, u32)> = if include_audio {
                 let provider = FfmpegAudioProvider::open(&cli.dir, &b);
-                let pcm = cutora_audio::mix_timeline_stereo(&b, &provider, 0, duration, 48_000);
+                let rate = cutora_media::MIX_RATE;
+                let pcm = cutora_audio::mix_timeline_stereo(&b, &provider, 0, duration, rate);
                 let audible = pcm.iter().any(|&v| v.abs() > 0.001);
-                if audible { Some((pcm, 48_000)) } else { None }
+                if audible { Some((pcm, rate)) } else { None }
             } else {
                 None
             };

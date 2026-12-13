@@ -20,6 +20,7 @@ cutora-model = { workspace = true }
 cutora-params = { workspace = true }
 cutora-editor = { workspace = true }
 cutora-actions = { workspace = true }
+cutora-persist = { workspace = true }
 cutora-gpu = { workspace = true }
 tracing = { workspace = true }
 gpui = { version = "0.2.2", optional = true }

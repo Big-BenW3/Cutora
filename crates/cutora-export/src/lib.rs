@@ -3,7 +3,6 @@
 //! Muxes via pinned FFmpeg CLI subprocess with `-progress pipe:1` for NDJSON
 //! progress. Cancellation drops the job and deletes any partial output.
 
-mod job;
 pub mod progress;
 mod wav;
 

@@ -1094,9 +1094,9 @@ impl McpSession {
             dir: self.dir.clone(),
             materials: bundle.materials.iter().map(|m| (m.id.clone(), m.clone())).collect(),
         };
-        let pcm = cutora_audio::mix_timeline_stereo(&bundle, &provider, 0, duration, 48_000);
+        let pcm = cutora_audio::mix_timeline_stereo(&bundle, &provider, 0, duration, cutora_media::MIX_RATE);
         let audio: Option<(Vec<f32>, u32)> =
-            if pcm.iter().any(|&v| v.abs() > 0.001) { Some((pcm, 48_000)) } else { None };
+            if pcm.iter().any(|&v| v.abs() > 0.001) { Some((pcm, cutora_media::MIX_RATE)) } else { None };
         // When audio is present, encode video to a temp file then mux.
         let (video_out, final_out): (PathBuf, Option<PathBuf>) = match &audio {
             Some(_) => {

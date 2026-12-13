@@ -13,8 +13,8 @@ mod types;
 
 pub use errors::MediaError;
 pub use ffmpeg::{
-    audio_f32, decode_frame_at, parse_probe_json, peaks_from_mono, probe_with,
-    read_f32le_frames, read_raw_frame, thumb_png, us_to_sec, FfmpegBins, FfmpegMedia,
+    MIX_RATE, WAVE_RATE, audio_f32, decode_frame_at, parse_probe_json, peaks_from_mono,
+    probe_with, read_f32le_frames, read_raw_frame, thumb_png, us_to_sec, FfmpegBins, FfmpegMedia,
     StreamDecoder,
 };
 pub use ports::{DecodeBackend, ProbeBackend, ThumbBackend, WaveBackend};

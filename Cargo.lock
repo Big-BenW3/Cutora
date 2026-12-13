@@ -1519,6 +1519,7 @@ dependencies = [
  "cutora-gpu",
  "cutora-model",
  "cutora-params",
+ "cutora-persist",
  "cutora-time",
  "gpui",
  "tracing",

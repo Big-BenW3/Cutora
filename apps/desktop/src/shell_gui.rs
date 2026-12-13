@@ -35,15 +35,24 @@ fn wsl_wayland_strip() {
 
 /// Launch the desktop window.
 pub fn run() {
+    run_in(&std::env::current_dir().unwrap_or_else(|_| std::path::PathBuf::from(".")))
+}
+
+/// Launch the desktop window for one job folder (real bundle, empty on error).
+pub fn run_in(dir: &std::path::Path) {
     wsl_wayland_strip();
-    Application::new().run(|cx: &mut App| {
+    let bundle = cutora_persist::load_bundle(dir).unwrap_or_else(|e| {
+        eprintln!("warning: cannot open job at {} ({e}); starting empty (fix: run `cutora new` there)", dir.display());
+        ProjectBundle::default()
+    });
+    Application::new().run(move |cx: &mut App| {
         let bounds = Bounds::centered(None, size(px(960.0), px(600.0)), cx);
         let options = WindowOptions {
             window_bounds: Some(WindowBounds::Windowed(bounds)),
             ..Default::default()
         };
         cx.open_window(options, |_window, cx| {
-            cx.new(|_cx| Shell::new(ProjectBundle::default()))
+            cx.new(|_cx| Shell::new(bundle.clone()))
         })
         .unwrap_or_else(|e| {
             eprintln!("error: could not open Cutora window: {e}");
