@@ -1,0 +1,130 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="auto">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Getting started — Cutora Docs</title>
+<meta name="description" content="Install Cutora, make your first video, and understand how desktop, CLI and MCP share one core.">
+<link rel="stylesheet" href="../styles.css">
+</head>
+<body>
+<header class="topbar"><div class="topbar-inner">
+  <a class="logo" href="../index.html">Cut<span>o</span>ra <span style="font-weight:400;font-size:13px;color:var(--muted)">docs</span></a>
+  <label class="menu-btn" for="nav-toggle">☰ Menu</label>
+  <nav>
+    <a href="index.html" class="active">Getting started</a>
+    <a href="cli.html">CLI</a>
+    <a href="desktop.html">Desktop</a>
+    <a href="mcp.html">MCP</a>
+  </nav>
+  <div class="search"><input placeholder="Search docs…" disabled><button class="theme-btn" onclick="toggleTheme()">◐</button></div>
+</div></header>
+<input type="checkbox" id="nav-toggle">
+<div class="layout">
+<aside class="sidebar">
+  <h5>Getting started</h5>
+  <a href="index.html" class="active">Overview</a>
+  <a href="index.html#install">Installation</a>
+  <a href="index.html#first-video">Your first video</a>
+  <a href="index.html#mental-model">Mental model</a>
+  <a href="index.html#security">Security notes</a>
+  <a href="index.html#faq">FAQ</a>
+  <h5>CLI</h5>
+  <a href="cli.html">Command reference</a>
+  <a href="cli.html#time">Time formats</a>
+  <a href="cli.html#export">Export &amp; progress</a>
+  <a href="cli.html#errors">Errors &amp; exit codes</a>
+  <h5>Desktop</h5>
+  <a href="desktop.html">Window tour</a>
+  <a href="desktop.html#keyboard">Keyboard shortcuts</a>
+  <a href="desktop.html#flows">Editing flows</a>
+  <a href="desktop.html#inspector">Inspector &amp; keyframes</a>
+  <h5>MCP</h5>
+  <a href="mcp.html">Setup</a>
+  <a href="mcp.html#resources">Resources</a>
+  <a href="mcp.html#tools">Tools</a>
+  <a href="mcp.html#confirm">Confirm &amp; undo</a>
+  <a href="mcp.html#prompts">Prompts</a>
+</aside>
+<main>
+  <div class="crumbs"><a href="../index.html">Cutora</a> / Getting started</div>
+  <h1>Overview</h1>
+  <p class="lead">Cutora is a free CapCut-alternative timeline editor. One Rust core drives three surfaces — a desktop app, a headless CLI, and an MCP server — over the same job folder, with the same undo stack.</p>
+
+  <h2 id="install">Installation</h2>
+  <ol class="steps">
+    <li><b>Build the workspace</b> (Rust 1.85+):
+<pre><code>cd Cutora
+cargo build --release
+# binaries land in target/release/:
+#   cutora        — the CLI
+#   cutcut-mcp    — the MCP server</code></pre></li>
+    <li><b>Launch the desktop</b> (needs a display + GPU toolchain):
+<pre><code>cargo run -p cutora-desktop --features gui</code></pre></li>
+    <li><b>Check your environment:</b>
+<pre><code>cutora doctor
+# project: ok | tracks: ok | ffmpeg: ok | gpu: ok
+# ffmpeg: run `moon run media:setup` or install ffmpeg if missing</code></pre></li>
+  </ol>
+  <div class="callout note"><b>Offline by design.</b> Every V1 feature works with the network unplugged. There are no accounts, no cloud sync, no credit meters — 4K export is offered with no payment screen.</div>
+
+  <h2 id="first-video">Your first video (5 minutes)</h2>
+  <ol class="steps">
+    <li><b>Create a job folder.</b> A job is just a folder — copy it and you copied the project.
+<pre><code>mkdir ep01 &amp;&amp; cd ep01
+cutora new "Episode 01" --shape 9:16 --fps 30</code></pre>
+    This writes <code>project.json tracks.json materials.json keyframes.json</code> plus <code>assets/</code> subfolders.</li>
+    <li><b>Import media.</b> Files are <em>copied</em> into <code>assets/</code> (relative paths only — the folder stays portable).
+<pre><code>cutora import ~/Videos/clip.mp4
+cutora list   # note the clip id, e.g. 4144E7FB-…</code></pre></li>
+    <li><b>Edit.</b> Split the clip at 4 seconds, then trim the head to 1 second:
+<pre><code>cutora split &lt;id&gt; --at 4s
+cutora list   # two clips now; copy the second id
+cutora trim &lt;new-id&gt; --start 1s
+cutora undo   # everything undoes, including AI edits later</code></pre></li>
+    <li><b>Preview a frame</b> (no ffmpeg needed — pure compositor):
+<pre><code>cutora preview --at 5s --width 540 --out frame.png</code></pre></li>
+    <li><b>Export.</b> Progress streams as NDJSON; cancel mid-run and the partial file is deleted:
+<pre><code>cutora export --out ep01.mp4 --format mp4 --quality high --wait --stream</code></pre></li>
+  </ol>
+
+  <h2 id="mental-model">Mental model</h2>
+  <p>Three surfaces, one brain. Desktop widgets, CLI subcommands and MCP tools <b>never touch <code>tracks.json</code> directly</b> — they build an <i>action</i> and call <code>Editor::dispatch</code>, which validates → quantises time to frames → mutates → pushes undo → prunes empty lanes → recomputes duration → saves atomically → broadcasts <code>TimelineChanged</code>.</p>
+<pre><code>Desktop (GPUI) ─┐
+CLI (clap)     ─┼──▶ Action → CommandManager → editor ops → atomic save → broadcast
+MCP (server)   ──┘                                  ▲ undo stack ▲</code></pre>
+  <p>Time is always integer microseconds (<code>1s = 1_000_000</code>), quantised to frame boundaries on write. Saves are <code>*.tmp → fsync → rename → .bak</code>: killing the process mid-save leaves the last good version intact.</p>
+
+  <h2 id="security">Security notes</h2>
+  <table>
+    <tr><th>Risk</th><th>Handling</th></tr>
+    <tr><td>Hostile CapCut draft with absolute <code>C:\…</code> paths</td><td>Importer keeps ids only; path-like refs are dropped with a warning — never read, copied or executed.</td></tr>
+    <tr><td><code>../../etc</code> import escape</td><td>Only the final filename is kept; the destination is always inside <code>assets/&lt;kind&gt;/</code>.</td></tr>
+    <tr><td>Malformed decoder frame</td><td>Compositor returns a typed error instead of panicking in the render path.</td></tr>
+    <tr><td>Agent runaway writes (MCP)</td><td>Confirm-gating + session checkpoint + the same undo stack you Ctrl+Z.</td></tr>
+    <tr><td>Partial export on cancel/crash</td><td>Cancelled jobs delete the partial file; saves are atomic.</td></tr>
+  </table>
+
+  <h2 id="faq">FAQ</h2>
+  <details class="faq"><summary>Which surface should I use — desktop, CLI, or MCP?</summary><div class="a">Desktop for hands-on editing, CLI for batch/night jobs and tests (<code>--json</code> for scripts), MCP when you want an AI agent (Claude, Codex, Cursor) to drive the same timeline while you watch and undo with one click.</div></details>
+  <details class="faq"><summary>Do I need the internet?</summary><div class="a">No. Unplug and every V1 feature still works. Run <code>cutora doctor</code> to verify your machine.</div></details>
+  <details class="faq"><summary>Where is my project?</summary><div class="a">In the job folder you created (<code>*.cutora/</code> or any directory). Four JSON files describe everything; <code>assets/</code> holds local copies of your media. Copy the folder = copy the project.</div></details>
+  <details class="faq"><summary>Something failed with an error — what now?</summary><div class="a">Every error ends with a <code>fix:</code> hint (e.g. run <code>cutora doctor</code>, check a path, install ffmpeg). Exit codes: <code>0</code> ok, <code>2</code> usage, <code>3</code> media-missing, <code>4</code> export-failed. See <a href="cli.html#errors">CLI errors</a>.</div></details>
+  <details class="faq"><summary>Is there anything locked behind payment?</summary><div class="a">No. There is no subscription module, no credit meter, no locked 4K. If you find a control that refuses to work, that is a bug — report it.</div></details>
+
+  <div class="pager">
+    <a href="../index.html"><small>← Previous</small>Landing page</a>
+    <a href="cli.html" style="text-align:right"><small>Next →</small>CLI reference</a>
+  </div>
+</main>
+</div>
+<footer>Cut<span>o</span>ra docs · desktop + CLI + MCP over one Rust core</footer>
+<script>
+  function toggleTheme(){
+    const el=document.documentElement;
+    const order=['auto','light','dark'];
+    el.setAttribute('data-theme',order[(order.indexOf(el.getAttribute('data-theme'))+1)%order.length]);
+  }
+</script>
+</body>
+</html>
