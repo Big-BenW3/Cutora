@@ -1,15 +1,15 @@
-//! Audio: mixer (gain/pan), fades, LUFS loudness, retime pitch-keep.
+//! Audio: mixer (gain/pan), fades, LUFS loudness, retime pitch-keep, timeline mix.
 //! Phase 3 MVP: CPU reference implementation; HW mix wired in Phase 4.
 
 mod fades;
 mod loudness;
 mod retime;
+mod timeline;
 
 pub use fades::{FadeCurve, apply_fades, fade_gain};
 pub use loudness::{loudness_lufs, normalize_to_lufs};
 pub use retime::{retime_target_duration, RetimeRate, PitchKeep, pitch_keep};
-
-use cutora_time::MediaTime;
+pub use timeline::{AudioProvider, mix_timeline_stereo, speed_filter};
 
 /// Stereo frame.
 #[derive(Debug, Clone, Copy, PartialEq)]
