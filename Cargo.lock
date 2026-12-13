@@ -1583,14 +1583,17 @@ name = "cutora-mcp"
 version = "0.1.0"
 dependencies = [
  "cutora-actions",
+ "cutora-audio",
  "cutora-compositor",
  "cutora-editor",
  "cutora-effects",
  "cutora-export",
  "cutora-gpu",
+ "cutora-masks",
  "cutora-media",
  "cutora-model",
  "cutora-persist",
+ "cutora-textgfx",
  "cutora-time",
  "image",
  "serde",

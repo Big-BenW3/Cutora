@@ -23,3 +23,6 @@ cutora-compositor = { workspace = true }
 cutora-export = { workspace = true }
 cutora-effects = { workspace = true }
 cutora-gpu = { workspace = true }
+cutora-audio = { workspace = true }
+cutora-textgfx = { workspace = true }
+cutora-masks = { workspace = true }

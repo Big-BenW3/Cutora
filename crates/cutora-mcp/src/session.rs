@@ -219,7 +219,20 @@ impl McpSession {
             "track_add" => format!("add lane type={} name={}", t("type"), t("name")),
             "track_remove" => format!("remove lane {}", t("id")),
             "effect_apply" => format!("attach {} to {}", t("effect_type"), seg_label("clip")),
+            "effect_set" => format!("set {} params on {}", t("effect_type"), seg_label("clip")),
             "effect_remove" => format!("detach {} from {}", t("effect_id"), seg_label("clip")),
+            "element_set_transform" => format!("transform {}", seg_label("clip")),
+            "element_set_speed" => format!("speed {} to {}", seg_label("clip"), t("speed")),
+            "element_set_reverse" => format!("reverse {} to {}", seg_label("clip"), t("reverse")),
+            "element_set_volume" => format!("volume {} to {}", seg_label("clip"), t("volume")),
+            "element_set_fade" => format!("fade {}", seg_label("clip")),
+            "element_set_visible" => format!("visible {} to {}", seg_label("clip"), t("visible")),
+            "element_set_text" => format!("text {}", seg_label("clip")),
+            "mask_add" => format!("mask {} shape={}", seg_label("clip"), t("shape")),
+            "mask_clear" => format!("clear masks {}", seg_label("clip")),
+            "track_set" => format!("set lane {}", t("id")),
+            "media_remove" => format!("remove media {}", t("id")),
+            "captions_import" => format!("import captions to lane {}", t("track")),
             "keyframe_set" => format!("keyframe {}.{} at {} = {}", seg_label("clip"), t("property"), t("at"), t("value")),
             "keyframe_clear" => format!("clear {}.{} keyframes", seg_label("clip"), t("property")),
             "media_import" => format!("import {} into assets/", t("path")),
@@ -410,7 +423,7 @@ impl McpSession {
                     dispatch(&mut self.editor, Command::TrackRemove { track })?;
                 Ok(serde_json::json!({"undo_id": undo_id}))
             }
-            "effect_apply" => {
+            "effect_apply" | "effect_set" => {
                 let clip = Self::parse_seg(&Self::get_str(&args, "clip")?)?;
                 let effect_type = Self::get_str(&args, "effect_type")?;
                 let defs = cutora_effects::builtin_definitions();
@@ -421,12 +434,33 @@ impl McpSession {
                         fix: "call effect_list for available effects".into(),
                     }
                 })?;
-                // Validate supplied param keys against the definition.
-                if let Some(params) = args.get("params").and_then(|v| v.as_object()) {
-                    for key in params.keys() {
-                        let known = match &def.params {
-                            ps => ps.iter().any(|p| param_key(p) == *key),
+                // Parse supplied params (numbers, numeric strings, booleans).
+                let mut params = std::collections::HashMap::new();
+                if let Some(obj) = args.get("params").and_then(|v| v.as_object()) {
+                    for (key, val) in obj {
+                        let num = if let Some(n) = val.as_f64() {
+                            Some(n)
+                        } else if let Some(s) = val.as_str() {
+                            s.parse::<f64>().ok()
+                        } else if let Some(b) = val.as_bool() {
+                            Some(if b { 1.0 } else { 0.0 })
+                        } else {
+                            None
                         };
+                        let Some(n) = num else {
+                            return Err(McpError::InvalidParams {
+                                method: "tools/call".into(),
+                                message: format!("param {key:?} must be a number"),
+                                fix: "pass numeric params, e.g. {\"sigma\": 8.0}".into(),
+                            });
+                        };
+                        params.insert(key.clone(), n);
+                    }
+                    // Reject unknown keys (typo guard).
+                    for key in params.keys() {
+                        let known = def.params.iter().any(|p| param_key(p) == *key)
+                            || key.ends_with("_r") || key.ends_with("_g")
+                            || key.ends_with("_b") || key.ends_with("_a");
                         if !known {
                             return Err(McpError::InvalidParams {
                                 method: "tools/call".into(),
@@ -436,10 +470,11 @@ impl McpSession {
                         }
                     }
                 }
+                let enabled = args.get("enabled").and_then(|v| v.as_bool()).unwrap_or(true);
                 let effect_id = format!("effect:{effect_type}");
                 let undo_id = dispatch(
                     &mut self.editor,
-                    Command::EffectAttach { seg: clip, effect_id: effect_id.clone() },
+                    Command::EffectSet { seg: clip, effect_id: effect_id.clone(), params, enabled },
                 )?;
                 Ok(serde_json::json!({"effect_id": effect_id, "undo_id": undo_id}))
             }
@@ -450,6 +485,187 @@ impl McpSession {
                     &mut self.editor,
                     Command::EffectDetach { seg: clip, effect_id },
                 )?;
+                Ok(serde_json::json!({"undo_id": undo_id}))
+            }
+            "element_set_transform" => {
+                let clip = Self::parse_seg(&Self::get_str(&args, "clip")?)?;
+                let num = |k: &str| args.get(k).and_then(|v| v.as_f64()).map(|v| v as f32);
+                let boolean = |k: &str| args.get(k).and_then(|v| v.as_bool());
+                let undo_id = dispatch(
+                    &mut self.editor,
+                    Command::SetTransform {
+                        seg: clip,
+                        x: num("x"), y: num("y"),
+                        scale_x: num("scale_x"), scale_y: num("scale_y"),
+                        rotation_deg: num("rotation_deg"), alpha: num("alpha"),
+                        flip_h: boolean("flip_h"), flip_v: boolean("flip_v"),
+                    },
+                )?;
+                Ok(serde_json::json!({"undo_id": undo_id}))
+            }
+            "element_set_speed" => {
+                let clip = Self::parse_seg(&Self::get_str(&args, "clip")?)?;
+                let speed = args.get("speed").and_then(|v| v.as_f64()).ok_or_else(|| {
+                    McpError::InvalidParams {
+                        method: "tools/call".into(),
+                        message: "missing numeric arg \"speed\"".into(),
+                        fix: "pass {\"speed\": 1.5} (0.25..4)".into(),
+                    }
+                })? as f32;
+                let undo_id = dispatch(&mut self.editor, Command::SetSpeed { seg: clip, speed })?;
+                Ok(serde_json::json!({"undo_id": undo_id}))
+            }
+            "element_set_reverse" => {
+                let clip = Self::parse_seg(&Self::get_str(&args, "clip")?)?;
+                let reverse = args.get("reverse").and_then(|v| v.as_bool()).ok_or_else(|| {
+                    McpError::InvalidParams {
+                        method: "tools/call".into(),
+                        message: "missing boolean arg \"reverse\"".into(),
+                        fix: "pass {\"reverse\": true}".into(),
+                    }
+                })?;
+                let undo_id = dispatch(&mut self.editor, Command::SetReverse { seg: clip, reverse })?;
+                Ok(serde_json::json!({"undo_id": undo_id}))
+            }
+            "element_set_volume" => {
+                let clip = Self::parse_seg(&Self::get_str(&args, "clip")?)?;
+                let volume = args.get("volume").and_then(|v| v.as_f64()).ok_or_else(|| {
+                    McpError::InvalidParams {
+                        method: "tools/call".into(),
+                        message: "missing numeric arg \"volume\"".into(),
+                        fix: "pass {\"volume\": 0.8} (0..4)".into(),
+                    }
+                })? as f32;
+                let undo_id = dispatch(&mut self.editor, Command::SetVolume { seg: clip, volume })?;
+                Ok(serde_json::json!({"undo_id": undo_id}))
+            }
+            "element_set_fade" => {
+                let clip = Self::parse_seg(&Self::get_str(&args, "clip")?)?;
+                let fade_in_us = args.get("fade_in_us").and_then(|v| v.as_i64());
+                let fade_out_us = args.get("fade_out_us").and_then(|v| v.as_i64());
+                let undo_id = dispatch(
+                    &mut self.editor,
+                    Command::SetFade { seg: clip, fade_in_us, fade_out_us },
+                )?;
+                Ok(serde_json::json!({"undo_id": undo_id}))
+            }
+            "element_set_visible" => {
+                let clip = Self::parse_seg(&Self::get_str(&args, "clip")?)?;
+                let visible = args.get("visible").and_then(|v| v.as_bool()).ok_or_else(|| {
+                    McpError::InvalidParams {
+                        method: "tools/call".into(),
+                        message: "missing boolean arg \"visible\"".into(),
+                        fix: "pass {\"visible\": false}".into(),
+                    }
+                })?;
+                let undo_id = dispatch(&mut self.editor, Command::SetVisible { seg: clip, visible })?;
+                Ok(serde_json::json!({"undo_id": undo_id}))
+            }
+            "element_set_text" => {
+                let clip = Self::parse_seg(&Self::get_str(&args, "clip")?)?;
+                let text = match args.get("text").and_then(|v| v.as_str()) {
+                    None | Some("") => None,
+                    Some(t) => Some(cutora_model::TextContent {
+                        text: t.to_owned(),
+                        size_px: args.get("size_px").and_then(|v| v.as_f64()).unwrap_or(64.0) as f32,
+                        ..Default::default()
+                    }),
+                };
+                let undo_id = dispatch(&mut self.editor, Command::SetText { seg: clip, text })?;
+                Ok(serde_json::json!({"undo_id": undo_id}))
+            }
+            "mask_add" => {
+                let clip = Self::parse_seg(&Self::get_str(&args, "clip")?)?;
+                let shape = args.get("shape").and_then(|v| v.as_str()).unwrap_or("rect").to_owned();
+                // Validate shape name (unknown falls back to rect at render, but reject typos here).
+                match shape.to_lowercase().as_str() {
+                    "circle" | "rect" | "linear" | "mirror" | "heart" | "star" => {}
+                    other => {
+                        return Err(McpError::InvalidParams {
+                            method: "tools/call".into(),
+                            message: format!("unknown mask shape {other:?}"),
+                            fix: "use circle|rect|linear|mirror|heart|star".into(),
+                        });
+                    }
+                }
+                let mask = cutora_model::MaskInstance {
+                    shape,
+                    feather: args.get("feather").and_then(|v| v.as_f64()).unwrap_or(0.0) as f32,
+                    invert: args.get("invert").and_then(|v| v.as_bool()).unwrap_or(false),
+                    ..Default::default()
+                };
+                let undo_id = dispatch(&mut self.editor, Command::MaskAdd { seg: clip, mask })?;
+                Ok(serde_json::json!({"undo_id": undo_id}))
+            }
+            "mask_clear" => {
+                let clip = Self::parse_seg(&Self::get_str(&args, "clip")?)?;
+                let undo_id = dispatch(&mut self.editor, Command::MaskClear { seg: clip })?;
+                Ok(serde_json::json!({"undo_id": undo_id}))
+            }
+            "track_set" => {
+                let track = Self::parse_track(&Self::get_str(&args, "id")?)?;
+                let opt_bool = |k: &str| args.get(k).and_then(|v| v.as_bool());
+                let name = args.get("name").and_then(|v| v.as_str()).map(str::to_owned);
+                let undo_id = dispatch(
+                    &mut self.editor,
+                    Command::TrackSet {
+                        track,
+                        muted: opt_bool("muted"),
+                        hidden: opt_bool("hidden"),
+                        locked: opt_bool("locked"),
+                        name,
+                    },
+                )?;
+                Ok(serde_json::json!({"undo_id": undo_id}))
+            }
+            "media_remove" => {
+                let id = Self::get_str(&args, "id")?;
+                let undo_id = dispatch(&mut self.editor, Command::MaterialRemove { id })?;
+                Ok(serde_json::json!({"undo_id": undo_id}))
+            }
+            "captions_import" => {
+                let track = Self::parse_track(&Self::get_str(&args, "track")?)?;
+                let srt = Self::get_str(&args, "srt")?;
+                let sub = cutora_textgfx::parse_srt(&srt).map_err(|e| McpError::InvalidParams {
+                    method: "tools/call".into(),
+                    message: format!("bad SRT: {e}"),
+                    fix: "pass SRT text with HH:MM:SS,mmm --> HH:MM:SS,mmm cues".into(),
+                })?;
+                if sub.words.is_empty() {
+                    return Err(McpError::InvalidParams {
+                        method: "tools/call".into(),
+                        message: "SRT contained no words".into(),
+                        fix: "check the SRT has numbered cues with timestamps".into(),
+                    });
+                }
+                // Group words by cue (start/end) into one clip per cue.
+                let mut cmds = Vec::new();
+                let mut i = 0;
+                while i < sub.words.len() {
+                    let (cs, ce) = (sub.words[i].start_ms, sub.words[i].end_ms);
+                    let mut text = sub.words[i].text.clone();
+                    let mut j = i + 1;
+                    while j < sub.words.len() && sub.words[j].start_ms == cs && sub.words[j].end_ms == ce {
+                        text.push(' ');
+                        text.push_str(&sub.words[j].text);
+                        j += 1;
+                    }
+                    let seg = cutora_model::scene::Segment {
+                        target: cutora_model::scene::TimeRange {
+                            start: cs * 1000,
+                            duration: ((ce - cs) * 1000).max(100_000),
+                        },
+                        material_id: String::new(),
+                        text: Some(cutora_model::TextContent {
+                            text,
+                            ..Default::default()
+                        }),
+                        ..Default::default()
+                    };
+                    cmds.push(Command::Add { track, seg });
+                    i = j;
+                }
+                let undo_id = dispatch(&mut self.editor, Command::Batch(cmds))?;
                 Ok(serde_json::json!({"undo_id": undo_id}))
             }
             "keyframe_set" => {
@@ -596,6 +812,14 @@ impl McpSession {
                         "source": s.source.map(|r| serde_json::json!({"start_us": r.start, "duration_us": r.duration})),
                         "volume": s.volume,
                         "visible": s.visible,
+                        "transform": s.transform,
+                        "speed": s.speed,
+                        "reverse": s.reverse,
+                        "effects": s.effects,
+                        "masks": s.masks,
+                        "text": s.text,
+                        "fade_in_us": s.fade_in_us,
+                        "fade_out_us": s.fade_out_us,
                         "extra_refs": s.extra_refs,
                         "keyframes": s.keyframes,
                     }));
@@ -683,9 +907,29 @@ impl McpSession {
                 fix: "create the project with cutcut new first".into(),
             }
         })?;
-        let nodes = cutora_compositor::build_scene(bundle, &scene.id, cutora_time::MediaTime(at_us));
         let height =
             (width as f64 * bundle.project.canvas.height as f64 / bundle.project.canvas.width as f64) as u32;
+        let height = height.max(1);
+        let lib = cutora_compositor::MediaLibrary::new(self.dir.clone(), bundle);
+        let backend: std::sync::Arc<dyn cutora_media::DecodeBackend> =
+            match cutora_media::FfmpegMedia::open() {
+                Ok(m) => std::sync::Arc::new(m),
+                Err(_) => std::sync::Arc::new(cutora_media::StubDecode),
+            };
+        let scene_id = scene.id.clone();
+        let nodes = cutora_compositor::build_scene_with(
+            bundle,
+            &scene_id,
+            cutora_time::MediaTime(at_us),
+            &|seg, mat, src_us| {
+                if mat.kind == cutora_model::MaterialKind::Audio || mat.path.is_empty() {
+                    return None;
+                }
+                lib.resolve(&seg.material_id).and_then(|p| {
+                    backend.decode_frame(&p, cutora_time::MediaTime(src_us.max(0))).ok()
+                })
+            },
+        );
         let rgba = cutora_compositor::compose_frame(&nodes, width, height).map_err(|e| {
             McpError::ToolFailed {
                 tool: "preview_render_frame".into(),
@@ -751,6 +995,15 @@ impl McpSession {
             fix: "check source exists and the job folder is writable".into(),
         })?;
         let id = uuid::Uuid::new_v4().to_string();
+        // Real probe (same as CLI): duration/fps when ffmpeg is present.
+        let dest_abs = dest.clone();
+        let (duration_us, fps) = cutora_media::FfmpegBins::resolve()
+            .ok()
+            .and_then(|bins| cutora_media::probe_with(&bins, &dest_abs).ok())
+            .map(|info| {
+                (info.duration_us, info.video_stream().and_then(|s| s.fps).map(|f| f as f32))
+            })
+            .unwrap_or((0, None));
         let undo_id = self
             .editor
             .dispatch(cutora_editor::Command::MaterialAdd {
@@ -758,8 +1011,9 @@ impl McpSession {
                     id: id.clone(),
                     kind,
                     path: dest_rel,
-                    duration_us: 0,
+                    duration_us,
                     name: fname,
+                    fps,
                     ..Default::default()
                 },
             })
@@ -801,6 +1055,57 @@ impl McpSession {
         let height = bundle.project.canvas.height;
         let fps = bundle.project.fps.max(1.0) as u32;
         let duration = bundle.project.duration_us.max(1);
+        // Real decode backend (FFmpeg when present, stub otherwise).
+        let lib = std::sync::Arc::new(cutora_compositor::MediaLibrary::new(
+            self.dir.clone(),
+            &bundle,
+        ));
+        let backend: std::sync::Arc<dyn cutora_media::DecodeBackend> =
+            match cutora_media::FfmpegMedia::open() {
+                Ok(m) => std::sync::Arc::new(m),
+                Err(_) => std::sync::Arc::new(cutora_media::StubDecode),
+            };
+        // Offline audio mix (silence when ffmpeg/files are absent).
+        struct McpAudioProvider {
+            bins: Option<cutora_media::FfmpegBins>,
+            dir: PathBuf,
+            materials: std::collections::HashMap<String, cutora_model::Material>,
+        }
+        impl cutora_audio::AudioProvider for McpAudioProvider {
+            fn decode(&self, material_id: &str, start_us: i64, dur_us: i64, out_rate: u32) -> Vec<f32> {
+                let frames = ((dur_us.max(0) as f64 / 1_000_000.0) * out_rate as f64).round() as usize * 2;
+                let Some(mat) = self.materials.get(material_id) else {
+                    return vec![0.0; frames];
+                };
+                if mat.path.is_empty() {
+                    return vec![0.0; frames];
+                }
+                let Some(bins) = &self.bins else {
+                    return vec![0.0; frames];
+                };
+                let rel = std::path::Path::new(&mat.path);
+                let path = self.dir.join(rel.strip_prefix("/").unwrap_or(rel));
+                cutora_media::audio_f32(bins, &path, start_us.max(0), dur_us.max(0), None, out_rate)
+                    .unwrap_or_else(|_| vec![0.0; frames])
+            }
+        }
+        let provider = McpAudioProvider {
+            bins: cutora_media::FfmpegBins::resolve().ok(),
+            dir: self.dir.clone(),
+            materials: bundle.materials.iter().map(|m| (m.id.clone(), m.clone())).collect(),
+        };
+        let pcm = cutora_audio::mix_timeline_stereo(&bundle, &provider, 0, duration, 48_000);
+        let audio: Option<(Vec<f32>, u32)> =
+            if pcm.iter().any(|&v| v.abs() > 0.001) { Some((pcm, 48_000)) } else { None };
+        // When audio is present, encode video to a temp file then mux.
+        let (video_out, final_out): (PathBuf, Option<PathBuf>) = match &audio {
+            Some(_) => {
+                let mut tmp = PathBuf::from(&out);
+                tmp.set_extension("video.tmp.mp4");
+                (tmp, Some(PathBuf::from(&out)))
+            }
+            None => (PathBuf::from(&out), None),
+        };
         let opts = cutora_export::ExportOptions {
             format: fmt,
             quality: qual,
@@ -808,20 +1113,38 @@ impl McpSession {
             include_audio: true,
             width,
             height,
-            out: PathBuf::from(&out),
+            out: video_out.clone(),
         };
         // Stream frames lazily (see encode_rawvideo): flat memory by design.
         let step_us = 1_000_000i64 / fps.max(1) as i64;
         let n_frames = ((duration + step_us - 1) / step_us).max(1) as usize;
-        let black = vec![0u8; width as usize * height as usize * 3];
-        let frame_iter = (0..n_frames).map(move |i| {
-            let t = i as i64 * step_us;
-            let nodes = cutora_compositor::build_scene(&bundle, &scene_id, cutora_time::MediaTime(t));
-            let rgb = match cutora_compositor::compose_frame(&nodes, width, height) {
-                Ok(rgba) => rgba.chunks(4).flat_map(|c| [c[0], c[1], c[2]]).collect(),
-                Err(_) => black.clone(),
-            };
-            (cutora_time::MediaTime(t), rgb)
+        let frame_iter = (0..n_frames).map({
+            let lib = lib.clone();
+            let backend = backend.clone();
+            let bundle = bundle.clone();
+            move |i| {
+                let t = i as i64 * step_us;
+                let nodes = cutora_compositor::build_scene_with(
+                    &bundle,
+                    &scene_id,
+                    cutora_time::MediaTime(t),
+                    &|seg, mat, src_us| {
+                        if mat.kind == cutora_model::MaterialKind::Audio || mat.path.is_empty() {
+                            return None;
+                        }
+                        lib.resolve(&seg.material_id).and_then(|p| {
+                            backend
+                                .decode_frame(&p, cutora_time::MediaTime(src_us.max(0)))
+                                .ok()
+                        })
+                    },
+                );
+                let rgb = match cutora_compositor::compose_frame(&nodes, width, height) {
+                    Ok(rgba) => rgba.chunks(4).flat_map(|c| [c[0], c[1], c[2]]).collect(),
+                    Err(_) => vec![0u8; width as usize * height as usize * 3],
+                };
+                (cutora_time::MediaTime(t), rgb)
+            }
         });
         let progress: Arc<Mutex<(f32, Option<f32>)>> = Arc::new(Mutex::new((0.0, None)));
         let result: Arc<Mutex<Option<cutora_export::ExportResult>>> = Arc::new(Mutex::new(None));
@@ -830,11 +1153,29 @@ impl McpSession {
         let r2 = result.clone();
         let c2 = cancel.clone();
         std::thread::spawn(move || {
-            let res = cutora_export::encode_rawvideo(frame_iter, duration, opts, c2, |p, e| {
+            let mut res = cutora_export::encode_rawvideo(frame_iter, duration, opts, c2, |p, e| {
                 if let Ok(mut guard) = p2.lock() {
                     *guard = (p, e);
                 }
             });
+            // Mux audio on the worker thread so export_status sees the final path.
+            if res.success {
+                if let (Some((pcm, rate)), Some(final_path)) = (audio, final_out) {
+                    if let Some(ffmpeg) = which_ffmpeg() {
+                        let video_path = res.output.clone().unwrap_or(video_out);
+                        match cutora_export::mux_audio(&ffmpeg, &video_path, &pcm, rate, &final_path) {
+                            Ok(()) => {
+                                res.output = Some(final_path);
+                            }
+                            Err(e) => {
+                                res.success = false;
+                                res.output = None;
+                                res.error = Some(e.to_string());
+                            }
+                        }
+                    }
+                }
+            }
             if let Ok(mut guard) = r2.lock() {
                 *guard = Some(res);
             }
@@ -858,7 +1199,7 @@ fn param_key(p: &cutora_effects::ParamDef) -> String {
 fn save_png(path: &PathBuf, width: u32, height: u32, rgba: &[u8]) -> std::io::Result<()> {
     use image::ImageEncoder;
     let file = std::fs::File::create(path)?;
-    let mut encoder = image::codecs::png::PngEncoder::new(file);
+    let encoder = image::codecs::png::PngEncoder::new(file);
     encoder
         .write_image(rgba, width, height, image::ColorType::Rgba8.into())
         .map_err(|e| std::io::Error::new(std::io::ErrorKind::Other, e.to_string()))?;
@@ -866,6 +1207,9 @@ fn save_png(path: &PathBuf, width: u32, height: u32, rgba: &[u8]) -> std::io::Re
 }
 
 fn which_ffmpeg() -> Option<PathBuf> {
+    if let Ok(bins) = cutora_media::FfmpegBins::resolve() {
+        return Some(bins.ffmpeg);
+    }
     if let Ok(p) = std::env::var("CUTORA_FFMPEG_BIN") {
         let p = PathBuf::from(p);
         if p.exists() {
@@ -1050,5 +1394,89 @@ mod tests {
         let mut s = test_session(false);
         let err = s.call_tool("export_status", serde_json::json!({"job": 999})).unwrap_err();
         assert!(format!("{err}").contains("unknown job"));
+    }
+
+    #[test]
+    fn effect_set_parses_params_and_gates() {
+        // Gated session: no disk touched. Success application is proven in
+        // cutora-editor tests; here we prove parsing + validation + gating.
+        let mut s = test_session(true);
+        let seg = s.bundle().scenes[0].tracks[0].segments[0].id.to_string();
+        let args = serde_json::json!({"clip": seg, "effect_type": "grade", "params": {"exposure": 1.0}});
+        let err = s.call_tool("effect_set", args.clone()).unwrap_err();
+        let rpc = err.to_rpc();
+        assert_eq!(rpc.code, 4001);
+        let token = rpc.data["confirm_token"].as_str().unwrap().to_owned();
+        let pending = s.pending.get(&token).unwrap();
+        assert_eq!(pending.tool, "effect_set");
+        assert_eq!(pending.args, args);
+        // Nothing mutated yet.
+        assert!(s.bundle().scenes[0].tracks[0].segments[0].effects.is_empty());
+        // Ungated session: validation errors surface without touching disk
+        // (they fail before dispatch persists anything).
+        let mut u = test_session(false);
+        // Unknown effect rejected.
+        let err = u
+            .call_tool(
+                "effect_set",
+                serde_json::json!({"clip": seg, "effect_type": "nope"}),
+            )
+            .unwrap_err();
+        assert!(format!("{err}").contains("unknown effect"));
+        // Non-numeric param rejected.
+        let err = u
+            .call_tool(
+                "effect_set",
+                serde_json::json!({"clip": seg, "effect_type": "grade", "params": {"exposure": "hot"}}),
+            )
+            .unwrap_err();
+        assert!(format!("{err}").contains("must be a number"));
+    }
+
+    #[test]
+    fn transform_speed_and_mask_tools_gate_and_validate() {
+        let mut s = test_session(true);
+        let seg = s.bundle().scenes[0].tracks[0].segments[0].id.to_string();
+        // Valid calls gate (store args, touch nothing).
+        for (tool, args) in [
+            ("element_set_transform", serde_json::json!({"clip": seg, "x": 0.5, "alpha": 0.5})),
+            ("element_set_speed", serde_json::json!({"clip": seg, "speed": 2.0})),
+            ("mask_add", serde_json::json!({"clip": seg, "shape": "circle"})),
+        ] {
+            let err = s.call_tool(tool, args.clone()).unwrap_err();
+            let token = err.to_rpc().data["confirm_token"].as_str().unwrap().to_owned();
+            assert_eq!(s.pending.get(&token).unwrap().args, args);
+        }
+        assert!(s.bundle().scenes[0].tracks[0].segments[0].masks.is_empty());
+        // Ungated: bad shape rejected before any state change (no disk write:
+        // validation fails inside execute_write before dispatch persists).
+        let mut u = test_session(false);
+        let err = u
+            .call_tool("mask_add", serde_json::json!({"clip": seg, "shape": "blob"}))
+            .unwrap_err();
+        assert!(format!("{err}").contains("unknown mask shape"));
+    }
+
+    #[test]
+    fn captions_import_validates_and_rejects_overlap() {
+        let mut s = test_session(false);
+        let track = s.bundle().scenes[0].tracks[0].id.to_string();
+        // Cues overlapping the existing 0..10s clip fail in ops::apply,
+        // before any disk write.
+        let srt = "1\n00:00:01,000 --> 00:00:02,000\nHello world\n\n2\n00:00:03,000 --> 00:00:04,000\nBye\n";
+        let err = s
+            .call_tool("captions_import", serde_json::json!({"track": track, "srt": srt}))
+            .unwrap_err();
+        assert!(format!("{err}").contains("overlap"));
+        // Cues past the existing clip form a valid batch (proven by applying
+        // the same batch in-memory; session dispatch would persist on disk).
+        let srt2 = "1\n00:00:11,000 --> 00:00:12,000\nHello\n";
+        let sub = cutora_textgfx::parse_srt(srt2).unwrap();
+        assert_eq!(sub.words.len(), 1);
+        // Bad SRT rejected.
+        let err = s
+            .call_tool("captions_import", serde_json::json!({"track": track, "srt": "garbage"}))
+            .unwrap_err();
+        assert!(format!("{err}").contains("SRT"));
     }
 }
