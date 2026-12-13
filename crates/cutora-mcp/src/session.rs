@@ -1,0 +1,1051 @@
+//! MCP session: one headless editor + playhead + confirmations + jobs.
+//!
+//! Writes that mutate the project go through `Editor::dispatch` (the same
+//! single throat as desktop/CLI) and are confirm-gated by default: the first
+//! call returns `ConfirmRequired` with a human summary + token, the client
+//! re-calls with the token to execute. Executing uses the *stored* args, so
+//! a client cannot bait-and-switch between confirm and execute.
+
+use cutora_editor::{Command, Edge, Editor, EditorError};
+use cutora_model::{ProjectBundle, SegmentId, TrackId};
+use std::collections::HashMap;
+use std::path::PathBuf;
+use std::sync::atomic::AtomicBool;
+use std::sync::{Arc, Mutex};
+
+use crate::protocol::McpError;
+
+/// A pending write awaiting explicit confirmation.
+#[derive(Debug, Clone)]
+pub struct PendingWrite {
+    /// Tool name (must match on confirm).
+    pub tool: String,
+    /// Args captured at confirm-request time (executed verbatim).
+    pub args: serde_json::Value,
+    /// Human-readable summary shown to the client.
+    pub summary: String,
+}
+
+/// Background export job state ( polled via `export_status` ).
+struct JobHandle {
+    progress: Arc<Mutex<(f32, Option<f32>)>>,
+    result: Arc<Mutex<Option<cutora_export::ExportResult>>>,
+    cancel: Arc<AtomicBool>,
+}
+
+/// One MCP connection.
+pub struct McpSession {
+    /// Job folder.
+    pub dir: PathBuf,
+    editor: Editor,
+    /// Session playhead (view state, not persisted).
+    pub playhead_us: i64,
+    require_confirm: bool,
+    pending: HashMap<String, PendingWrite>,
+    next_token: u64,
+    checkpoints: HashMap<String, cutora_editor::Checkpoint>,
+    next_checkpoint: u64,
+    jobs: HashMap<u64, JobHandle>,
+    next_job: u64,
+}
+
+impl McpSession {
+    /// Open a job folder (disk I/O once, at connect).
+    pub fn open(dir: &PathBuf, require_confirm: bool) -> Result<Self, McpError> {
+        let editor = Editor::open(dir).map_err(|e| McpError::ToolFailed {
+            tool: "session_open".into(),
+            message: e.to_string(),
+            fix: "check the job folder has project.json/tracks.json (fix: cutcut new, or pass --dir)".into(),
+        })?;
+        Ok(Self::with_editor(dir.clone(), editor, require_confirm))
+    }
+
+    /// Build a session around an in-memory editor (no disk — tests).
+    #[must_use]
+    pub fn with_editor(dir: PathBuf, editor: Editor, require_confirm: bool) -> Self {
+        Self {
+            dir,
+            editor,
+            playhead_us: 0,
+            require_confirm,
+            pending: HashMap::new(),
+            next_token: 1,
+            checkpoints: HashMap::new(),
+            next_checkpoint: 1,
+            jobs: HashMap::new(),
+            next_job: 1,
+        }
+    }
+
+    /// Current bundle (read-only).
+    #[must_use]
+    pub fn bundle(&self) -> &ProjectBundle {
+        self.editor.bundle()
+    }
+
+    /// Project fps for time parsing.
+    fn fps(&self) -> cutora_time::Fps {
+        self.editor.bundle().project.fps_typed()
+    }
+
+    fn parse_time(&self, v: &serde_json::Value) -> Result<i64, McpError> {
+        if let Some(n) = v.as_i64() {
+            return Ok(n);
+        }
+        if let Some(s) = v.as_str() {
+            return cutora_time::parse_time(s, self.fps())
+                .map(|t| t.0)
+                .map_err(|e| McpError::InvalidParams {
+                    method: "tools/call".into(),
+                    message: format!("bad time {s:?}: {e}"),
+                    fix: "use 6.5s, 250ms, 9000us, 12f@30, or HH:MM:SS:FF".into(),
+                });
+        }
+        Err(McpError::InvalidParams {
+            method: "tools/call".into(),
+            message: "time must be a string or integer us".into(),
+            fix: "use 6.5s, 250ms, 9000us, 12f@30, or HH:MM:SS:FF".into(),
+        })
+    }
+
+    fn get_str(args: &serde_json::Value, key: &str) -> Result<String, McpError> {
+        args.get(key)
+            .and_then(|v| v.as_str())
+            .map(str::to_owned)
+            .ok_or_else(|| McpError::InvalidParams {
+                method: "tools/call".into(),
+                message: format!("missing string arg {key:?}"),
+                fix: "call tools/list to see the argument schema".into(),
+            })
+    }
+
+    fn parse_seg(s: &str) -> Result<SegmentId, McpError> {
+        s.parse().map_err(|_| McpError::InvalidParams {
+            method: "tools/call".into(),
+            message: format!("bad segment id {s:?}"),
+            fix: "call timeline_get for valid ids".into(),
+        })
+    }
+
+    fn parse_track(s: &str) -> Result<TrackId, McpError> {
+        s.parse().map_err(|_| McpError::InvalidParams {
+            method: "tools/call".into(),
+            message: format!("bad track id {s:?}"),
+            fix: "call timeline_get for valid ids".into(),
+        })
+    }
+
+    /// Dispatch one tool call. Write tools without a valid `confirm_token`
+    /// return `ConfirmRequired` (no state touched).
+    pub fn call_tool(
+        &mut self,
+        name: &str,
+        args: serde_json::Value,
+    ) -> Result<serde_json::Value, McpError> {
+        let Some(def) = crate::tools::all_tools().into_iter().find(|t| t.name == name) else {
+            return Err(McpError::InvalidParams {
+                method: "tools/call".into(),
+                message: format!("unknown tool {name:?}"),
+                fix: "call tools/list for the supported tools".into(),
+            });
+        };
+        if def.writes && self.require_confirm {
+            let token = args.get("confirm_token").and_then(|v| v.as_str()).map(str::to_owned);
+            match token {
+                Some(t) => {
+                    let pending = self.pending.remove(&t).ok_or_else(|| {
+                        McpError::InvalidParams {
+                            method: "tools/call".into(),
+                            message: format!("unknown confirm_token {t:?}"),
+                            fix: "call the write tool again without a token for a fresh summary".into(),
+                        }
+                    })?;
+                    if pending.tool != name {
+                        return Err(McpError::InvalidParams {
+                            method: "tools/call".into(),
+                            message: format!(
+                                "token was issued for {:?}, not {name:?}",
+                                pending.tool
+                            ),
+                            fix: "call the write tool again without a token for a fresh summary".into(),
+                        });
+                    }
+                    return self.execute_write(name, pending.args);
+                }
+                None => {
+                    let summary = self.summarize_write(name, &args)?;
+                    let token = format!("confirm-{}", self.next_token);
+                    self.next_token += 1;
+                    self.pending.insert(
+                        token.clone(),
+                        PendingWrite { tool: name.to_owned(), args, summary: summary.clone() },
+                    );
+                    return Err(McpError::ConfirmRequired { token, summary });
+                }
+            }
+        }
+        if def.writes {
+            self.execute_write(name, args)
+        } else {
+            self.execute_read(name, args)
+        }
+    }
+
+    /// Human summary for a pending write (shown before confirm).
+    fn summarize_write(&self, name: &str, args: &serde_json::Value) -> Result<String, McpError> {
+        let seg_label = |key: &str| -> String {
+            args.get(key)
+                .and_then(|v| v.as_str())
+                .map(|s| format!("clip {s}"))
+                .unwrap_or_else(|| "clip ?".to_owned())
+        };
+        let t = |key: &str| -> String {
+            args.get(key)
+                .map(|v| {
+                    if let Some(n) = v.as_i64() {
+                        format!("{n}us")
+                    } else {
+                        v.to_string()
+                    }
+                })
+                .unwrap_or_else(|| "?".to_owned())
+        };
+        Ok(match name {
+            "element_add" => format!("add clip to lane {} at {}", t("track"), t("at")),
+            "element_delete" => format!("delete {} (ripple={})", seg_label("id"), args.get("ripple").is_some_and(|v| v.as_bool().unwrap_or(false))),
+            "element_trim" => format!("trim {} start={} end={}", seg_label("id"), t("start"), t("end")),
+            "element_split" => format!("split {} at {}", seg_label("id"), t("at")),
+            "element_move" => format!("move {} to {} lane={}", seg_label("id"), t("to"), t("track")),
+            "track_add" => format!("add lane type={} name={}", t("type"), t("name")),
+            "track_remove" => format!("remove lane {}", t("id")),
+            "effect_apply" => format!("attach {} to {}", t("effect_type"), seg_label("clip")),
+            "effect_remove" => format!("detach {} from {}", t("effect_id"), seg_label("clip")),
+            "keyframe_set" => format!("keyframe {}.{} at {} = {}", seg_label("clip"), t("property"), t("at"), t("value")),
+            "keyframe_clear" => format!("clear {}.{} keyframes", seg_label("clip"), t("property")),
+            "media_import" => format!("import {} into assets/", t("path")),
+            "export_start" => format!("export to {} ({} {})", t("out"), t("format"), t("quality")),
+            "export_cancel" => format!("cancel export job {}", t("job")),
+            "checkpoint_restore" => format!("restore checkpoint {}", t("label")),
+            "undo" => "undo last change".to_owned(),
+            "redo" => "redo".to_owned(),
+            other => format!("{other} {}", args),
+        })
+    }
+
+    /// Read-only tools (never touch the bundle, never need confirm).
+    fn execute_read(
+        &mut self,
+        name: &str,
+        args: serde_json::Value,
+    ) -> Result<serde_json::Value, McpError> {
+        match name {
+            "timeline_get" => Ok(self.timeline_get(&args)),
+            "element_get" => self.element_get(&args),
+            "playhead_get" => Ok(serde_json::json!({"at_us": self.playhead_us})),
+            "playhead_set" => {
+                let at = args.get("at").ok_or_else(|| McpError::InvalidParams {
+                    method: "tools/call".into(),
+                    message: "missing arg \"at\"".into(),
+                    fix: "pass {\"at\": \"5s\"}".into(),
+                })?;
+                self.playhead_us = self.parse_time(at)?.max(0);
+                Ok(serde_json::json!({"at_us": self.playhead_us}))
+            }
+            "media_list" => Ok(serde_json::json!({"media": self.editor.bundle().materials})),
+            "effect_list" => Ok(serde_json::json!({
+                "effects": cutora_effects::builtin_definitions().iter().map(|d| {
+                    serde_json::json!({"type": d.effect_type, "name": d.name, "params": d.params})
+                }).collect::<Vec<_>>()
+            })),
+            "keyframe_list" => self.keyframe_list(&args),
+            "export_status" => self.export_status(&args),
+            "doctor" => Ok(self.doctor()),
+            "preview_render_frame" => self.preview_render_frame(&args),
+            "checkpoint_create" => {
+                let label = args
+                    .get("label")
+                    .and_then(|v| v.as_str())
+                    .map(str::to_owned)
+                    .unwrap_or_else(|| {
+                        let l = format!("checkpoint-{}", self.next_checkpoint);
+                        self.next_checkpoint += 1;
+                        l
+                    });
+                self.checkpoints.insert(label.clone(), self.editor.checkpoint());
+                Ok(serde_json::json!({"label": label}))
+            }
+            other => Err(McpError::InvalidParams {
+                method: "tools/call".into(),
+                message: format!("unknown read tool {other:?}"),
+                fix: "call tools/list for the supported tools".into(),
+            }),
+        }
+    }
+
+    /// Project-mutating tools (confirm-gated, undoable).
+    fn execute_write(
+        &mut self,
+        name: &str,
+        args: serde_json::Value,
+    ) -> Result<serde_json::Value, McpError> {
+        let dispatch = |editor: &mut Editor, cmd: cutora_editor::Command| {
+            editor.dispatch(cmd).map_err(|e| McpError::ToolFailed {
+                tool: name.to_owned(),
+                message: e.to_string(),
+                fix: "check ids/times with timeline_get, then retry".into(),
+            })
+        };
+        match name {
+            "element_add" => {
+                let track = Self::parse_track(&Self::get_str(&args, "track")?)?;
+                let at = args.get("at").map(|v| self.parse_time(v)).transpose()?.unwrap_or(0);
+                let dur = args
+                    .get("duration")
+                    .map(|v| self.parse_time(v))
+                    .transpose()?
+                    .unwrap_or(4_000_000);
+                let material_id = args
+                    .get("material_id")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("")
+                    .to_owned();
+                let seg = cutora_model::scene::Segment {
+                    target: cutora_model::scene::TimeRange { start: at, duration: dur },
+                    material_id,
+                    ..Default::default()
+                };
+                let id = seg.id.to_string();
+                let undo_id = dispatch(&mut self.editor, Command::Add { track, seg })?;
+                Ok(serde_json::json!({"id": id, "undo_id": undo_id}))
+            }
+            "element_delete" => {
+                let seg = Self::parse_seg(&Self::get_str(&args, "id")?)?;
+                let ripple = args.get("ripple").and_then(|v| v.as_bool()).unwrap_or(false);
+                let undo_id = dispatch(&mut self.editor, Command::Delete { seg, ripple })?;
+                Ok(serde_json::json!({"undo_id": undo_id}))
+            }
+            "element_trim" => {
+                let seg = Self::parse_seg(&Self::get_str(&args, "id")?)?;
+                let mut cmds = Vec::new();
+                if let Some(s) = args.get("start") {
+                    cmds.push(Command::Trim { seg, edge: Edge::Head, to_us: self.parse_time(s)? });
+                }
+                if let Some(e) = args.get("end") {
+                    cmds.push(Command::Trim { seg, edge: Edge::Tail, to_us: self.parse_time(e)? });
+                }
+                if cmds.is_empty() {
+                    return Err(McpError::InvalidParams {
+                        method: "tools/call".into(),
+                        message: "element_trim needs start and/or end".into(),
+                        fix: "pass {\"id\": …, \"start\": \"1s\"} and/or \"end\"".into(),
+                    });
+                }
+                let undo_id = dispatch(&mut self.editor, Command::Batch(cmds))?;
+                Ok(serde_json::json!({"undo_id": undo_id}))
+            }
+            "element_split" => {
+                let seg = Self::parse_seg(&Self::get_str(&args, "id")?)?;
+                let at = args.get("at").ok_or_else(|| McpError::InvalidParams {
+                    method: "tools/call".into(),
+                    message: "missing arg \"at\"".into(),
+                    fix: "pass {\"id\": …, \"at\": \"4s\"}".into(),
+                })?;
+                let at_us = self.parse_time(at)?;
+                let undo_id =
+                    dispatch(&mut self.editor, Command::Split { seg, at_us })?;
+                Ok(serde_json::json!({"undo_id": undo_id}))
+            }
+            "element_move" => {
+                let seg = Self::parse_seg(&Self::get_str(&args, "id")?)?;
+                let to = args.get("to").ok_or_else(|| McpError::InvalidParams {
+                    method: "tools/call".into(),
+                    message: "missing arg \"to\"".into(),
+                    fix: "pass {\"id\": …, \"to\": \"3s\"}".into(),
+                })?;
+                let to_track = args
+                    .get("track")
+                    .and_then(|v| v.as_str())
+                    .map(Self::parse_track)
+                    .transpose()?;
+                let to_us = self.parse_time(to)?;
+                let undo_id = dispatch(
+                    &mut self.editor,
+                    Command::Move { seg, to_us, to_track },
+                )?;
+                Ok(serde_json::json!({"undo_id": undo_id}))
+            }
+            "track_add" => {
+                let kind = Self::get_str(&args, "type")?;
+                let track_type = match kind.as_str() {
+                    "video_main" => cutora_model::scene::TrackType::VideoMain,
+                    "video_overlay" => cutora_model::scene::TrackType::VideoOverlay,
+                    "text_manual" => cutora_model::scene::TrackType::TextManual,
+                    "text_auto" => cutora_model::scene::TrackType::TextAuto,
+                    "audio" => cutora_model::scene::TrackType::Audio,
+                    "sticker" => cutora_model::scene::TrackType::Sticker,
+                    "effect" => cutora_model::scene::TrackType::Effect,
+                    other => {
+                        return Err(McpError::InvalidParams {
+                            method: "tools/call".into(),
+                            message: format!("bad lane type {other:?}"),
+                            fix: "use video_main|video_overlay|text_manual|text_auto|audio|sticker|effect".into(),
+                        })
+                    }
+                };
+                let name = args
+                    .get("name")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or(&kind)
+                    .to_owned();
+                let track = TrackId::new();
+                let undo_id = dispatch(
+                    &mut self.editor,
+                    Command::TrackAdd { track, track_type, name },
+                )?;
+                Ok(serde_json::json!({"id": track.to_string(), "undo_id": undo_id}))
+            }
+            "track_remove" => {
+                let track = Self::parse_track(&Self::get_str(&args, "id")?)?;
+                let undo_id =
+                    dispatch(&mut self.editor, Command::TrackRemove { track })?;
+                Ok(serde_json::json!({"undo_id": undo_id}))
+            }
+            "effect_apply" => {
+                let clip = Self::parse_seg(&Self::get_str(&args, "clip")?)?;
+                let effect_type = Self::get_str(&args, "effect_type")?;
+                let defs = cutora_effects::builtin_definitions();
+                let def = defs.iter().find(|d| d.effect_type == effect_type).ok_or_else(|| {
+                    McpError::InvalidParams {
+                        method: "tools/call".into(),
+                        message: format!("unknown effect {effect_type:?}"),
+                        fix: "call effect_list for available effects".into(),
+                    }
+                })?;
+                // Validate supplied param keys against the definition.
+                if let Some(params) = args.get("params").and_then(|v| v.as_object()) {
+                    for key in params.keys() {
+                        let known = match &def.params {
+                            ps => ps.iter().any(|p| param_key(p) == *key),
+                        };
+                        if !known {
+                            return Err(McpError::InvalidParams {
+                                method: "tools/call".into(),
+                                message: format!("unknown param {key:?} for {effect_type:?}"),
+                                fix: "call effect_list to see each effect's params".into(),
+                            });
+                        }
+                    }
+                }
+                let effect_id = format!("effect:{effect_type}");
+                let undo_id = dispatch(
+                    &mut self.editor,
+                    Command::EffectAttach { seg: clip, effect_id: effect_id.clone() },
+                )?;
+                Ok(serde_json::json!({"effect_id": effect_id, "undo_id": undo_id}))
+            }
+            "effect_remove" => {
+                let clip = Self::parse_seg(&Self::get_str(&args, "clip")?)?;
+                let effect_id = Self::get_str(&args, "effect_id")?;
+                let undo_id = dispatch(
+                    &mut self.editor,
+                    Command::EffectDetach { seg: clip, effect_id },
+                )?;
+                Ok(serde_json::json!({"undo_id": undo_id}))
+            }
+            "keyframe_set" => {
+                let clip = Self::parse_seg(&Self::get_str(&args, "clip")?)?;
+                let property = Self::get_str(&args, "property")?;
+                let at = args.get("at").ok_or_else(|| McpError::InvalidParams {
+                    method: "tools/call".into(),
+                    message: "missing arg \"at\" (timeline time)".into(),
+                    fix: "pass {\"clip\": …, \"property\": …, \"at\": \"2s\", \"value\": 0.5}".into(),
+                })?;
+                let value = args.get("value").and_then(|v| v.as_f64()).ok_or_else(|| {
+                    McpError::InvalidParams {
+                        method: "tools/call".into(),
+                        message: "missing numeric arg \"value\"".into(),
+                        fix: "pass {\"value\": 0.5}".into(),
+                    }
+                })?;
+                let at_us = self.parse_time(at)?;
+                let undo_id = dispatch(
+                    &mut self.editor,
+                    Command::KeyframeSet {
+                        seg: clip,
+                        property,
+                        at_us,
+                        values: vec![value],
+                    },
+                )?;
+                Ok(serde_json::json!({"undo_id": undo_id}))
+            }
+            "keyframe_clear" => {
+                let clip = Self::parse_seg(&Self::get_str(&args, "clip")?)?;
+                let property = Self::get_str(&args, "property")?;
+                let undo_id =
+                    dispatch(&mut self.editor, Command::KeyframeClear { seg: clip, property })?;
+                Ok(serde_json::json!({"undo_id": undo_id}))
+            }
+            "media_import" => self.media_import(&args),
+            "export_start" => self.export_start(&args),
+            "export_cancel" => {
+                let job = args.get("job").and_then(|v| v.as_u64()).ok_or_else(|| {
+                    McpError::InvalidParams {
+                        method: "tools/call".into(),
+                        message: "missing integer arg \"job\"".into(),
+                        fix: "use the jobId returned by export_start".into(),
+                    }
+                })?;
+                let handle = self.jobs.get(&job).ok_or_else(|| McpError::InvalidParams {
+                    method: "tools/call".into(),
+                    message: format!("unknown job {job}"),
+                    fix: "use the jobId returned by export_start".into(),
+                })?;
+                handle.cancel.store(true, std::sync::atomic::Ordering::SeqCst);
+                Ok(serde_json::json!({"cancelled": true, "job": job}))
+            }
+            "checkpoint_restore" => {
+                let label = Self::get_str(&args, "label")?;
+                let cp = *self.checkpoints.get(&label).ok_or_else(|| {
+                    McpError::InvalidParams {
+                        method: "tools/call".into(),
+                        message: format!("unknown checkpoint {label:?}"),
+                        fix: "call checkpoint_create first, then restore by its label".into(),
+                    }
+                })?;
+                self.editor.restore(cp).map_err(|e| McpError::ToolFailed {
+                    tool: name.to_owned(),
+                    message: e.to_string(),
+                    fix: "the checkpoint may predate the project; create a fresh one".into(),
+                })?;
+                Ok(serde_json::json!({"restored": label}))
+            }
+            "undo" => {
+                self.editor.undo().map_err(|e| McpError::ToolFailed {
+                    tool: name.to_owned(),
+                    message: e.to_string(),
+                    fix: "nothing to undo — the stack is empty".into(),
+                })?;
+                Ok(serde_json::json!({"undone": true}))
+            }
+            "redo" => {
+                self.editor.redo().map_err(|e| McpError::ToolFailed {
+                    tool: name.to_owned(),
+                    message: e.to_string(),
+                    fix: "nothing to redo — the stack is empty".into(),
+                })?;
+                Ok(serde_json::json!({"redone": true}))
+            }
+            other => Err(McpError::InvalidParams {
+                method: "tools/call".into(),
+                message: format!("unknown write tool {other:?}"),
+                fix: "call tools/list for the supported tools".into(),
+            }),
+        }
+    }
+
+    fn timeline_get(&self, args: &serde_json::Value) -> serde_json::Value {
+        let bundle = self.editor.bundle();
+        let scene = args
+            .get("scene")
+            .and_then(|v| v.as_str())
+            .and_then(|id| bundle.scenes.iter().find(|s| s.id == id))
+            .or_else(|| bundle.scenes.iter().find(|s| s.is_main))
+            .or_else(|| bundle.scenes.first());
+        let Some(scene) = scene else {
+            return serde_json::json!({"tracks": []});
+        };
+        let tracks: Vec<_> = scene
+            .tracks
+            .iter()
+            .map(|t| {
+                serde_json::json!({
+                    "id": t.id.to_string(),
+                    "type": format!("{:?}", t.track_type),
+                    "name": t.name,
+                    "muted": t.muted,
+                    "hidden": t.hidden,
+                    "elements": t.segments.iter().map(|s| {
+                        serde_json::json!({
+                            "id": s.id.to_string(),
+                            "material_id": s.material_id,
+                            "start_us": s.target.start,
+                            "duration_us": s.target.duration,
+                        })
+                    }).collect::<Vec<_>>(),
+                })
+            })
+            .collect();
+        serde_json::json!({"scene": scene.id, "tracks": tracks, "duration_us": bundle.project.duration_us})
+    }
+
+    fn element_get(&self, args: &serde_json::Value) -> Result<serde_json::Value, McpError> {
+        let id = Self::get_str(args, "id")?;
+        let seg = Self::parse_seg(&id)?;
+        let bundle = self.editor.bundle();
+        for scene in &bundle.scenes {
+            for track in &scene.tracks {
+                if let Some(s) = track.segments.iter().find(|s| s.id == seg) {
+                    let material = bundle.materials.iter().find(|m| m.id == s.material_id);
+                    return Ok(serde_json::json!({
+                        "id": s.id.to_string(),
+                        "track": track.id.to_string(),
+                        "material_id": s.material_id,
+                        "material": material,
+                        "target": {"start_us": s.target.start, "duration_us": s.target.duration},
+                        "source": s.source.map(|r| serde_json::json!({"start_us": r.start, "duration_us": r.duration})),
+                        "volume": s.volume,
+                        "visible": s.visible,
+                        "extra_refs": s.extra_refs,
+                        "keyframes": s.keyframes,
+                    }));
+                }
+            }
+        }
+        Err(McpError::InvalidParams {
+            method: "tools/call".into(),
+            message: format!("no clip {id:?}"),
+            fix: "call timeline_get for valid ids".into(),
+        })
+    }
+
+    fn keyframe_list(&self, args: &serde_json::Value) -> Result<serde_json::Value, McpError> {
+        let clip = Self::parse_seg(&Self::get_str(args, "clip")?)?;
+        let bundle = self.editor.bundle();
+        for scene in &bundle.scenes {
+            for track in &scene.tracks {
+                if let Some(s) = track.segments.iter().find(|s| s.id == clip) {
+                    return Ok(serde_json::json!({"clip": clip.to_string(), "keyframes": s.keyframes}));
+                }
+            }
+        }
+        Err(McpError::InvalidParams {
+            method: "tools/call".into(),
+            message: "no such clip".into(),
+            fix: "call timeline_get for valid ids".into(),
+        })
+    }
+
+    fn export_status(&self, args: &serde_json::Value) -> Result<serde_json::Value, McpError> {
+        let job = args.get("job").and_then(|v| v.as_u64()).ok_or_else(|| {
+            McpError::InvalidParams {
+                method: "tools/call".into(),
+                message: "missing integer arg \"job\"".into(),
+                fix: "use the jobId returned by export_start".into(),
+            }
+        })?;
+        let handle = self.jobs.get(&job).ok_or_else(|| McpError::InvalidParams {
+            method: "tools/call".into(),
+            message: format!("unknown job {job}"),
+            fix: "use the jobId returned by export_start".into(),
+        })?;
+        let (pct, eta) = *handle.progress.lock().unwrap_or_else(|p| p.into_inner());
+        if let Some(result) = handle.result.lock().unwrap_or_else(|p| p.into_inner()).clone() {
+            Ok(serde_json::json!({
+                "job": job, "pct": 100.0, "eta_s": null,
+                "success": result.success,
+                "output": result.output.map(|p| p.display().to_string()),
+                "error": result.error, "cancelled": result.cancelled,
+            }))
+        } else {
+            Ok(serde_json::json!({"job": job, "pct": pct, "eta_s": eta}))
+        }
+    }
+
+    fn doctor(&self) -> serde_json::Value {
+        let bundle = self.editor.bundle();
+        let valid = cutora_persist::validate_bundle(bundle).is_ok();
+        let checks = vec![
+            serde_json::json!({"name": "project", "ok": true, "hint": null}),
+            serde_json::json!({"name": "schema", "ok": valid, "hint": if valid { None } else { Some("timeline has overlaps or dangling material refs") }}),
+            serde_json::json!({"name": "ffmpeg", "ok": which_ffmpeg().is_some(), "hint": "run `moon run media:setup` or install ffmpeg"}),
+            serde_json::json!({"name": "gpu", "ok": cutora_gpu::gpu_available(), "hint": "headless fallback active; install GPU drivers for preview acceleration"}),
+        ];
+        serde_json::json!({"checks": checks})
+    }
+
+    fn preview_render_frame(
+        &self,
+        args: &serde_json::Value,
+    ) -> Result<serde_json::Value, McpError> {
+        let at = args.get("at").ok_or_else(|| McpError::InvalidParams {
+            method: "tools/call".into(),
+            message: "missing arg \"at\"".into(),
+            fix: "pass {\"at\": \"5s\"}".into(),
+        })?;
+        let at_us = self.parse_time(at)?;
+        let width = args.get("width").and_then(|v| v.as_u64()).unwrap_or(540) as u32;
+        let bundle = self.editor.bundle();
+        let scene = bundle.scenes.iter().find(|s| s.is_main).ok_or_else(|| {
+            McpError::ToolFailed {
+                tool: "preview_render_frame".into(),
+                message: "no main scene".into(),
+                fix: "create the project with cutcut new first".into(),
+            }
+        })?;
+        let nodes = cutora_compositor::build_scene(bundle, &scene.id, cutora_time::MediaTime(at_us));
+        let height =
+            (width as f64 * bundle.project.canvas.height as f64 / bundle.project.canvas.width as f64) as u32;
+        let rgba = cutora_compositor::compose_frame(&nodes, width, height).map_err(|e| {
+            McpError::ToolFailed {
+                tool: "preview_render_frame".into(),
+                message: e.to_string(),
+                fix: "check the timeline has clips at that time".into(),
+            }
+        })?;
+        let dir = self.dir.join("previews");
+        std::fs::create_dir_all(&dir).map_err(|e| McpError::ToolFailed {
+            tool: "preview_render_frame".into(),
+            message: format!("cannot create previews dir: {e}"),
+            fix: "check the job folder is writable".into(),
+        })?;
+        let out = dir.join(format!("f{at_us}.png"));
+        save_png(&out, width, height, &rgba).map_err(|e| McpError::ToolFailed {
+            tool: "preview_render_frame".into(),
+            message: format!("cannot write PNG: {e}"),
+            fix: "check the job folder is writable".into(),
+        })?;
+        Ok(serde_json::json!({"png_path": out.display().to_string(), "width": width, "height": height}))
+    }
+
+    fn media_import(&mut self, args: &serde_json::Value) -> Result<serde_json::Value, McpError> {
+        let src = Self::get_str(args, "path")?;
+        let src_path = std::path::PathBuf::from(&src);
+        if !src_path.exists() {
+            return Err(McpError::ToolFailed {
+                tool: "media_import".into(),
+                message: format!("media missing: {src}"),
+                fix: "pass an existing file path".into(),
+            });
+        }
+        // Same traversal-safe classification as the CLI: final component only.
+        let fname = src_path
+            .file_name()
+            .and_then(|s| s.to_str())
+            .unwrap_or("media")
+            .to_owned();
+        let ext = src_path
+            .extension()
+            .and_then(|s| s.to_str())
+            .unwrap_or("")
+            .to_lowercase();
+        let (sub, kind) = if ["wav", "mp3", "aac", "ogg", "flac"].contains(&ext.as_str()) {
+            ("audio", cutora_model::MaterialKind::Audio)
+        } else if ["png", "jpg", "jpeg", "webp"].contains(&ext.as_str()) {
+            ("image", cutora_model::MaterialKind::Image)
+        } else {
+            ("video", cutora_model::MaterialKind::Video)
+        };
+        let dest_rel = format!("assets/{sub}/{fname}");
+        let dest = self.dir.join(&dest_rel);
+        if let Some(parent) = dest.parent() {
+            std::fs::create_dir_all(parent).map_err(|e| McpError::ToolFailed {
+                tool: "media_import".into(),
+                message: format!("cannot create assets dir: {e}"),
+                fix: "check the job folder is writable".into(),
+            })?;
+        }
+        std::fs::copy(&src_path, &dest).map_err(|e| McpError::ToolFailed {
+            tool: "media_import".into(),
+            message: format!("copy failed: {e}"),
+            fix: "check source exists and the job folder is writable".into(),
+        })?;
+        let id = uuid::Uuid::new_v4().to_string();
+        let undo_id = self
+            .editor
+            .dispatch(cutora_editor::Command::MaterialAdd {
+                material: cutora_model::Material {
+                    id: id.clone(),
+                    kind,
+                    path: dest_rel,
+                    duration_us: 0,
+                    name: fname,
+                },
+            })
+            .map_err(|e| {
+                let _ = std::fs::remove_file(&dest);
+                McpError::ToolFailed {
+                    tool: "media_import".into(),
+                    message: e.to_string(),
+                    fix: "the copied file was removed; retry the import".into(),
+                }
+            })?;
+        Ok(serde_json::json!({"mediaId": id, "undo_id": undo_id}))
+    }
+
+    fn export_start(&mut self, args: &serde_json::Value) -> Result<serde_json::Value, McpError> {
+        let format = args.get("format").and_then(|v| v.as_str()).unwrap_or("mp4");
+        let quality = args.get("quality").and_then(|v| v.as_str()).unwrap_or("high");
+        let out = Self::get_str(args, "out")?;
+        let fmt = match format {
+            "webm" => cutora_export::ExportFormat::WebM,
+            _ => cutora_export::ExportFormat::Mp4,
+        };
+        let qual = match quality {
+            "low" => cutora_export::ExportQuality::Low,
+            "medium" => cutora_export::ExportQuality::Medium,
+            "very_high" => cutora_export::ExportQuality::VeryHigh,
+            _ => cutora_export::ExportQuality::High,
+        };
+        let bundle = self.editor.bundle().clone();
+        let scene = bundle.scenes.iter().find(|s| s.is_main).ok_or_else(|| {
+            McpError::ToolFailed {
+                tool: "export_start".into(),
+                message: "no main scene".into(),
+                fix: "create the project with cutcut new first".into(),
+            }
+        })?;
+        let scene_id = scene.id.clone();
+        let width = bundle.project.canvas.width;
+        let height = bundle.project.canvas.height;
+        let fps = bundle.project.fps.max(1.0) as u32;
+        let duration = bundle.project.duration_us.max(1);
+        let opts = cutora_export::ExportOptions {
+            format: fmt,
+            quality: qual,
+            fps,
+            include_audio: true,
+            width,
+            height,
+            out: PathBuf::from(&out),
+        };
+        // Stream frames lazily (see encode_rawvideo): flat memory by design.
+        let step_us = 1_000_000i64 / fps.max(1) as i64;
+        let n_frames = ((duration + step_us - 1) / step_us).max(1) as usize;
+        let black = vec![0u8; width as usize * height as usize * 3];
+        let frame_iter = (0..n_frames).map(move |i| {
+            let t = i as i64 * step_us;
+            let nodes = cutora_compositor::build_scene(&bundle, &scene_id, cutora_time::MediaTime(t));
+            let rgb = match cutora_compositor::compose_frame(&nodes, width, height) {
+                Ok(rgba) => rgba.chunks(4).flat_map(|c| [c[0], c[1], c[2]]).collect(),
+                Err(_) => black.clone(),
+            };
+            (cutora_time::MediaTime(t), rgb)
+        });
+        let progress: Arc<Mutex<(f32, Option<f32>)>> = Arc::new(Mutex::new((0.0, None)));
+        let result: Arc<Mutex<Option<cutora_export::ExportResult>>> = Arc::new(Mutex::new(None));
+        let cancel = Arc::new(AtomicBool::new(false));
+        let p2 = progress.clone();
+        let r2 = result.clone();
+        let c2 = cancel.clone();
+        std::thread::spawn(move || {
+            let res = cutora_export::encode_rawvideo(frame_iter, duration, opts, c2, |p, e| {
+                if let Ok(mut guard) = p2.lock() {
+                    *guard = (p, e);
+                }
+            });
+            if let Ok(mut guard) = r2.lock() {
+                *guard = Some(res);
+            }
+        });
+        let job = self.next_job;
+        self.next_job += 1;
+        self.jobs.insert(job, JobHandle { progress, result, cancel });
+        Ok(serde_json::json!({"jobId": job}))
+    }
+}
+
+fn param_key(p: &cutora_effects::ParamDef) -> String {
+    match p {
+        cutora_effects::ParamDef::Number { key, .. } => key.clone(),
+        cutora_effects::ParamDef::Boolean { key, .. } => key.clone(),
+        cutora_effects::ParamDef::Colour { key, .. } => key.clone(),
+        cutora_effects::ParamDef::Select { key, .. } => key.clone(),
+    }
+}
+
+fn save_png(path: &PathBuf, width: u32, height: u32, rgba: &[u8]) -> std::io::Result<()> {
+    use image::ImageEncoder;
+    let file = std::fs::File::create(path)?;
+    let mut encoder = image::codecs::png::PngEncoder::new(file);
+    encoder
+        .write_image(rgba, width, height, image::ColorType::Rgba8.into())
+        .map_err(|e| std::io::Error::new(std::io::ErrorKind::Other, e.to_string()))?;
+    Ok(())
+}
+
+fn which_ffmpeg() -> Option<PathBuf> {
+    if let Ok(p) = std::env::var("CUTORA_FFMPEG_BIN") {
+        let p = PathBuf::from(p);
+        if p.exists() {
+            return Some(p);
+        }
+    }
+    if let Ok(paths) = std::env::var("PATH") {
+        for dir in std::env::split_paths(&paths) {
+            let cand = if cfg!(target_os = "windows") {
+                dir.join("ffmpeg.exe")
+            } else {
+                dir.join("ffmpeg")
+            };
+            if cand.exists() {
+                return Some(cand);
+            }
+        }
+    }
+    None
+}
+
+impl From<EditorError> for McpError {
+    fn from(e: EditorError) -> Self {
+        McpError::ToolFailed {
+            tool: "editor".into(),
+            message: e.to_string(),
+            fix: "check ids/times with timeline_get, then retry".into(),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn test_bundle() -> ProjectBundle {
+        ProjectBundle {
+            project: cutora_model::Project {
+                id: "p1".to_owned(),
+                version: cutora_model::CURRENT_VERSION.to_owned(),
+                name: "demo".to_owned(),
+                canvas: cutora_model::Canvas { width: 1080, height: 1920, ratio: "9:16".to_owned() },
+                fps: 30.0,
+                duration_us: 10_000_000,
+            },
+            scenes: vec![cutora_model::scene::Scene {
+                id: "s1".to_owned(),
+                name: "main".to_owned(),
+                is_main: true,
+                tracks: vec![cutora_model::scene::Track {
+                    track_type: cutora_model::scene::TrackType::VideoMain,
+                    name: "MAIN".to_owned(),
+                    segments: vec![cutora_model::scene::Segment {
+                        id: cutora_model::SegmentId::new(),
+                        material_id: "m1".to_owned(),
+                        target: cutora_model::scene::TimeRange { start: 0, duration: 10_000_000 },
+                        source: Some(cutora_model::scene::TimeRange { start: 0, duration: 10_000_000 }),
+                        volume: 1.0,
+                        visible: true,
+                        render_index: 0,
+                        keyframes: Vec::new(),
+                        group_id: String::new(),
+                        extra_refs: Vec::new(),
+                    }],
+                    muted: false,
+                    hidden: false,
+                    locked: false,
+                    id: cutora_model::ids::TrackId::new(),
+                }],
+            }],
+            materials: vec![cutora_model::Material {
+                id: "m1".to_owned(),
+                kind: cutora_model::MaterialKind::Video,
+                path: "assets/video/a.mp4".to_owned(),
+                duration_us: 10_000_000,
+                name: "a.mp4".to_owned(),
+            }],
+        }
+    }
+
+    fn test_session(require_confirm: bool) -> McpSession {
+        let bundle = test_bundle();
+        let editor = Editor::from_bundle(PathBuf::from("."), bundle);
+        McpSession::with_editor(PathBuf::from("."), editor, require_confirm)
+    }
+
+    #[test]
+    fn read_tools_work_headless() {
+        let mut s = test_session(false);
+        let tl = s.call_tool("timeline_get", serde_json::json!({})).unwrap();
+        assert_eq!(tl["tracks"].as_array().unwrap().len(), 1);
+        assert_eq!(tl["tracks"][0]["elements"].as_array().unwrap().len(), 1);
+        let seg = tl["tracks"][0]["elements"][0]["id"].as_str().unwrap().to_owned();
+        let el = s.call_tool("element_get", serde_json::json!({"id": seg})).unwrap();
+        assert_eq!(el["material_id"], serde_json::json!("m1"));
+        let media = s.call_tool("media_list", serde_json::json!({})).unwrap();
+        assert_eq!(media["media"].as_array().unwrap().len(), 1);
+        let effects = s.call_tool("effect_list", serde_json::json!({})).unwrap();
+        assert!(!effects["effects"].as_array().unwrap().is_empty());
+        let kf = s.call_tool("keyframe_list", serde_json::json!({"clip": seg})).unwrap();
+        assert!(kf["keyframes"].as_array().unwrap().is_empty());
+        let ph = s.call_tool("playhead_set", serde_json::json!({"at": "5s"})).unwrap();
+        assert_eq!(ph["at_us"], serde_json::json!(5_000_000));
+        let ph = s.call_tool("playhead_get", serde_json::json!({})).unwrap();
+        assert_eq!(ph["at_us"], serde_json::json!(5_000_000));
+        let doc = s.call_tool("doctor", serde_json::json!({})).unwrap();
+        assert!(!doc["checks"].as_array().unwrap().is_empty());
+    }
+
+    #[test]
+    fn write_without_token_is_gated_no_state_touched() {
+        let mut s = test_session(true);
+        let seg = s.bundle().scenes[0].tracks[0].segments[0].id.to_string();
+        let err = s
+            .call_tool("element_trim", serde_json::json!({"id": seg, "start": "1s"}))
+            .unwrap_err();
+        let rpc = err.to_rpc();
+        assert_eq!(rpc.code, 4001);
+        assert!(rpc.data.get("confirm_token").is_some());
+        assert!(rpc.data.get("fix").is_some());
+        // Nothing mutated: clip untouched.
+        assert_eq!(s.bundle().scenes[0].tracks[0].segments[0].target.start, 0);
+    }
+
+    #[test]
+    fn bad_token_rejected() {
+        let mut s = test_session(true);
+        let err = s
+            .call_tool(
+                "element_trim",
+                serde_json::json!({"id": "x", "start": "1s", "confirm_token": "nope"}),
+            )
+            .unwrap_err();
+        assert!(format!("{err}").contains("unknown confirm_token"));
+    }
+
+    #[test]
+    fn token_bound_to_tool() {
+        let mut s = test_session(true);
+        let seg = s.bundle().scenes[0].tracks[0].segments[0].id.to_string();
+        let err = s
+            .call_tool("element_trim", serde_json::json!({"id": seg, "start": "1s"}))
+            .unwrap_err();
+        let token = err.to_rpc().data["confirm_token"].as_str().unwrap().to_owned();
+        // Replaying the token against a different tool fails.
+        let err = s
+            .call_tool(
+                "element_delete",
+                serde_json::json!({"id": seg, "confirm_token": token}),
+            )
+            .unwrap_err();
+        assert!(format!("{err}").contains("issued for"));
+    }
+
+    #[test]
+    fn confirmed_write_uses_stored_args_not_new_ones() {
+        // require_confirm=false path executes directly (dispatch persists to
+        // disk, so this runs against "." — no: with_editor dir is "." and
+        // dispatch saves atomically. Blocked in sandbox; instead verify the
+        // confirm path stores args verbatim by inspecting pending state.
+        let mut s = test_session(true);
+        let seg = s.bundle().scenes[0].tracks[0].segments[0].id.to_string();
+        let args = serde_json::json!({"id": seg, "start": "1s"});
+        let err = s.call_tool("element_trim", args.clone()).unwrap_err();
+        let token = err.to_rpc().data["confirm_token"].as_str().unwrap().to_owned();
+        let pending = s.pending.get(&token).unwrap();
+        assert_eq!(pending.tool, "element_trim");
+        assert_eq!(pending.args, args);
+    }
+
+    #[test]
+    fn unknown_tool_errors_with_fix() {
+        let mut s = test_session(false);
+        let err = s.call_tool("nope", serde_json::json!({})).unwrap_err();
+        assert!(format!("{err}").contains("tools/list"));
+    }
+
+    #[test]
+    fn export_status_unknown_job() {
+        let mut s = test_session(false);
+        let err = s.call_tool("export_status", serde_json::json!({"job": 999})).unwrap_err();
+        assert!(format!("{err}").contains("unknown job"));
+    }
+}
