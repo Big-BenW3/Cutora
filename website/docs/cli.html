@@ -1,0 +1,127 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="auto">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>CLI reference — Cutora Docs</title>
+<meta name="description" content="Full cutora CLI reference: commands, time formats, export progress, exit codes and error fixes.">
+<link rel="stylesheet" href="../styles.css">
+</head>
+<body>
+<header class="topbar"><div class="topbar-inner">
+  <a class="logo" href="../index.html">Cut<span>o</span>ra <span style="font-weight:400;font-size:13px;color:var(--muted)">docs</span></a>
+  <label class="menu-btn" for="nav-toggle">☰ Menu</label>
+  <nav>
+    <a href="index.html">Getting started</a>
+    <a href="cli.html" class="active">CLI</a>
+    <a href="desktop.html">Desktop</a>
+    <a href="mcp.html">MCP</a>
+  </nav>
+  <div class="search"><input placeholder="Search docs…" disabled><button class="theme-btn" onclick="toggleTheme()">◐</button></div>
+</div></header>
+<input type="checkbox" id="nav-toggle">
+<div class="layout">
+<aside class="sidebar">
+  <h5>Getting started</h5>
+  <a href="index.html">Overview</a>
+  <a href="index.html#install">Installation</a>
+  <a href="index.html#first-video">Your first video</a>
+  <h5>CLI</h5>
+  <a href="cli.html" class="active">Command reference</a>
+  <a href="cli.html#time">Time formats</a>
+  <a href="cli.html#export">Export &amp; progress</a>
+  <a href="cli.html#errors">Errors &amp; exit codes</a>
+  <a href="cli.html#faq">CLI FAQ</a>
+  <h5>Desktop</h5>
+  <a href="desktop.html">Window tour</a>
+  <a href="desktop.html#keyboard">Keyboard shortcuts</a>
+  <h5>MCP</h5>
+  <a href="mcp.html">Setup</a>
+  <a href="mcp.html#tools">Tools</a>
+</aside>
+<main>
+  <div class="crumbs"><a href="../index.html">Cutora</a> / CLI</div>
+  <h1>Command reference</h1>
+  <p class="lead">The CLI is the headless brain: same actions as clicks and AI calls, scriptable, with <code>--json</code> output and machine-readable exit codes.</p>
+
+  <h2 id="commands">Commands</h2>
+  <table>
+    <tr><th>Command</th><th>What it does</th><th>Example</th></tr>
+    <tr><td><code>new</code></td><td>Create a fresh job folder (4 JSON files + <code>assets/</code> + <code>.bak/</code>)</td><td><code>cutora new "Ep 01" --shape 9:16 --fps 30</code></td></tr>
+    <tr><td><code>open</code></td><td>Summary: id, lanes, clip count, duration</td><td><code>cutora open [--dir ./ep01]</code></td></tr>
+    <tr><td><code>list</code></td><td>Lanes + clips with ids and microsecond ranges</td><td><code>cutora list --json</code></td></tr>
+    <tr><td><code>import</code></td><td>Copy media into <code>assets/</code>, register it (prints <code>mediaId</code>)</td><td><code>cutora import ./a.mp4</code></td></tr>
+    <tr><td><code>trim</code></td><td>Move head (<code>--start</code>) and/or tail (<code>--end</code>) to absolute times</td><td><code>cutora trim &lt;id&gt; --start 6.5s --end 9.5s</code></td></tr>
+    <tr><td><code>split</code></td><td>Split a clip at an absolute time (out-animations rebased)</td><td><code>cutora split &lt;id&gt; --at 7s</code></td></tr>
+    <tr><td><code>move</code></td><td>Move a clip (optionally to another lane)</td><td><code>cutora move &lt;id&gt; --to 12s --track &lt;lane&gt;</code></td></tr>
+    <tr><td><code>delete</code></td><td>Delete a clip</td><td><code>cutora delete &lt;id&gt; [--ripple]</code></td></tr>
+    <tr><td><code>keyframe set</code></td><td>Set one keyframe point on a property</td><td><code>cutora keyframe set --clip &lt;id&gt; --prop transform.x --at 2s --value 0.5</code></td></tr>
+    <tr><td><code>undo / redo</code></td><td>Pop the shared undo stack</td><td><code>cutora undo</code></td></tr>
+    <tr><td><code>preview</code></td><td>Composite one frame to PNG (no ffmpeg needed)</td><td><code>cutora preview --at 5s --width 540 --out f.png</code></td></tr>
+    <tr><td><code>export</code></td><td>Encode MP4/WebM with progress + cancel</td><td><code>cutora export --out ep.mp4 --quality high --wait</code></td></tr>
+    <tr><td><code>capcut-import</code></td><td>Convert a CapCut <code>draft_content.json</code> into a job</td><td><code>cutora capcut-import ./draft_content.json</code></td></tr>
+    <tr><td><code>doctor</code></td><td>Project / ffmpeg / GPU checks with fix hints</td><td><code>cutora doctor</code></td></tr>
+  </table>
+  <div class="callout tip"><b>Global flags.</b> <code>--dir &lt;folder&gt;</code> selects the job (default <code>.</code>). <code>--json</code> switches human text to machine JSON. Time arguments accept every format below.</div>
+
+  <h2 id="time">Time formats</h2>
+  <p>Storage is always integer microseconds; on the command line you may write any of:</p>
+  <table>
+    <tr><th>Format</th><th>Example</th><th>Meaning</th></tr>
+    <tr><td>Seconds</td><td><code>6.5s</code></td><td>6,500,000 µs</td></tr>
+    <tr><td>Milliseconds</td><td><code>250ms</code></td><td>250,000 µs</td></tr>
+    <tr><td>Microseconds</td><td><code>9000us</code></td><td>9,000 µs</td></tr>
+    <tr><td>Frames</td><td><code>12f@30</code></td><td>frame 12 at 30 fps</td></tr>
+    <tr><td>Timecode</td><td><code>00:00:07:12</code></td><td>HH:MM:SS:FF at project fps</td></tr>
+  </table>
+  <div class="callout note"><b>Frame quantisation.</b> Times are snapped to frame boundaries on write, so <code>6.5s</code> at 30 fps lands exactly on a frame edge. Overlapping inserts are rejected instead of silently shifting your timeline.</div>
+
+  <h2 id="export">Export &amp; progress</h2>
+  <ol class="steps">
+    <li><b>Pick quality.</b> <code>low | medium | high | very_high</code> maps to an x264 CRF ladder (28/23/18/15). Format <code>mp4</code> (default) or <code>webm</code>.</li>
+    <li><b>Stream progress.</b> With <code>--wait --stream</code>, each percent prints an NDJSON line your script can parse:
+<pre><code>{"pct":12.0,"eta_s":40.0}
+{"pct":55.0,"eta_s":18.0}</code></pre></li>
+    <li><b>Cancel safely.</b> Cancelling (or a failed encode) deletes the partial file — you never ship a half-written MP4.</li>
+    <li><b>Nightly batch example:</b>
+<pre><code>cutora open --dir ./ep01
+cutora split c1 --at 7s
+cutora trim c2 --start 7s --end 10s
+cutora keyframe set --clip c2 --prop transform.x --at 2s --value 0.5
+cutora export --out ep01.mp4 --quality high --wait --stream | tee render.log</code></pre></li>
+  </ol>
+
+  <h2 id="errors">Errors &amp; exit codes</h2>
+  <table>
+    <tr><th>Code</th><th>Meaning</th><th>Typical fix</th></tr>
+    <tr><td><code>0</code></td><td>OK</td><td>—</td></tr>
+    <tr><td><code>2</code></td><td>Usage error (bad flags, bad id, bad time)</td><td>Run with <code>--help</code>; get ids from <code>list --json</code></td></tr>
+    <tr><td><code>3</code></td><td>Media missing</td><td>Check the source path; for imports the file must exist</td></tr>
+    <tr><td><code>4</code></td><td>Export / job failed</td><td>Install ffmpeg (<code>moon run media:setup</code>), check disk space</td></tr>
+  </table>
+  <p>Every error message ends with a <code>fix:</code> hint. Common ones:</p>
+  <table>
+    <tr><th>You see</th><th>It means</th><th>Do this</th></tr>
+    <tr><td><code>bad segment id … run list --json</code></td><td>The id isn't in this job</td><td><code>cutora list --json</code>, copy a fresh id</td></tr>
+    <tr><td><code>overlap rejected</code></td><td>The move/insert would cover a neighbour</td><td>Pick a free range or delete the neighbour first</td></tr>
+    <tr><td><code>locked by pid … remove .lock …</code></td><td>Another session holds the job</td><td>Close the other session; delete <code>.lock</code> only if nothing is running</td></tr>
+    <tr><td><code>ffmpeg not found</code></td><td>No encoder on PATH</td><td>Install ffmpeg or set <code>CUTORA_FFMPEG_BIN</code></td></tr>
+  </table>
+
+  <h2 id="faq">CLI FAQ</h2>
+  <details class="faq"><summary>How do I script a batch night job?</summary><div class="a">Chain subcommands with <code>--json</code> and check exit codes. The example under <a href="#export">Export &amp; progress</a> is a complete nightly script — split, trim, grade, export, tee the log.</div></details>
+  <details class="faq"><summary>Where do imported files go?</summary><div class="a">Copied into <code>assets/video|audio|image/</code> inside the job, referenced by relative path. The job folder stays portable; only the final filename is kept, so <code>../../etc/x.mp4</code> can never escape the job.</div></details>
+  <details class="faq"><summary>Do trims destroy my source media?</summary><div class="a">No. Trimming moves a window (<code>source.start/duration</code>) over the untouched source file. Splits divide the window; the right half gets a fresh id.</div></details>
+  <details class="faq"><summary>Can two terminals edit the same job?</summary><div class="a">The <code>.lock</code> file serialises sessions. If a second process opens the job it gets a clear locked error with the holder pid — finish or kill the first session first.</div></details>
+  <details class="faq"><summary>What if power dies mid-save?</summary><div class="a">Saves are atomic (<code>*.tmp → fsync → rename → .bak</code>). Reopening loads the last good version; the previous good copy sits in <code>.bak/</code>.</div></details>
+
+  <div class="pager">
+    <a href="index.html"><small>← Previous</small>Getting started</a>
+    <a href="desktop.html" style="text-align:right"><small>Next →</small>Desktop</a>
+  </div>
+</main>
+</div>
+<footer>Cut<span>o</span>ra docs · desktop + CLI + MCP over one Rust core</footer>
+<script>function toggleTheme(){const el=document.documentElement;const o=['auto','light','dark'];el.setAttribute('data-theme',o[(o.indexOf(el.getAttribute('data-theme'))+1)%o.length]);}</script>
+</body>
+</html>
