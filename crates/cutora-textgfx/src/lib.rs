@@ -1,9 +1,12 @@
-//! Text: fonts, SRT import, line layout (port of classic `lib/text`).
-//! Rendering (cosmic-text/resvg) wired in Phase 4 compositor.
+//! Text: fonts, SRT import, line layout + bitmap rasterizer.
+//! Rendering (bitmap V1, outline fonts later) wired in the compositor.
 
 use cutora_time::MediaTime;
 use serde::{Deserialize, Serialize};
-use std::collections::HashMap;
+
+mod raster;
+
+pub use raster::{active_word_at, render_text_rgb};
 
 /// One caption word with ms-relative timing (SRT subtitle format).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -36,7 +39,7 @@ pub fn parse_srt(content: &str) -> Result<Subtitle, TextError> {
         let ts = lines[1];
         let (start_ms, end_ms) = parse_timestamp_pair(ts)?;
         let text = lines[2..].join(" ");
-        let text = text.replace('<', "").replace('>', ""); // strip tags MVP
+        let text = strip_srt_tags(&text);
         for word in text.split_whitespace() {
             // Distribute segment duration across words (MVP simple split).
             let word_ms = if !words.is_empty() { (end_ms - start_ms) / word.split_whitespace().count().max(1) as i64 } else { end_ms - start_ms };
@@ -49,6 +52,21 @@ pub fn parse_srt(content: &str) -> Result<Subtitle, TextError> {
         }
     }
     Ok(Subtitle { words, language: None })
+}
+
+/// Strip `<i>`, `<b>`, `<font ...>` style tags (keep inner text).
+fn strip_srt_tags(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    let mut in_tag = false;
+    for ch in s.chars() {
+        match ch {
+            '<' => in_tag = true,
+            '>' => in_tag = false,
+            _ if !in_tag => out.push(ch),
+            _ => {}
+        }
+    }
+    out
 }
 
 fn parse_timestamp_pair(ts: &str) -> Result<(i64, i64), TextError> {
