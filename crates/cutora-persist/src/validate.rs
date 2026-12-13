@@ -35,6 +35,74 @@ pub fn validate_bundle(bundle: &cutora_model::ProjectBundle) -> Result<(), Valid
                         seg.material_id, seg.id
                     )));
                 }
+                if !seg.speed.is_finite() || seg.speed < 0.25 || seg.speed > 4.0 {
+                    return Err(ValidationError(format!(
+                        "bad speed {} for segment {} (want 0.25..4)",
+                        seg.speed, seg.id
+                    )));
+                }
+                if !seg.volume.is_finite() || seg.volume < 0.0 || seg.volume > 4.0 {
+                    return Err(ValidationError(format!(
+                        "bad volume {} for segment {} (want 0..4)",
+                        seg.volume, seg.id
+                    )));
+                }
+                let tr = &seg.transform;
+                if !tr.alpha.is_finite() || tr.alpha < 0.0 || tr.alpha > 1.0 {
+                    return Err(ValidationError(format!(
+                        "bad alpha {} for segment {} (want 0..1)",
+                        tr.alpha, seg.id
+                    )));
+                }
+                if !tr.scale_x.is_finite() || tr.scale_x <= 0.0 || !tr.scale_y.is_finite() || tr.scale_y <= 0.0
+                {
+                    return Err(ValidationError(format!(
+                        "bad scale {}/{} for segment {} (want > 0)",
+                        tr.scale_x, tr.scale_y, seg.id
+                    )));
+                }
+                if seg.fade_in_us < 0
+                    || seg.fade_out_us < 0
+                    || seg.fade_in_us > seg.target.duration
+                    || seg.fade_out_us > seg.target.duration
+                {
+                    return Err(ValidationError(format!(
+                        "bad fades {}/{} for segment {} (want 0..duration)",
+                        seg.fade_in_us, seg.fade_out_us, seg.id
+                    )));
+                }
+                for fx in &seg.effects {
+                    if cutora_effects::lookup_builtin(&fx.effect_id).is_none() {
+                        return Err(ValidationError(format!(
+                            "unknown effect {} on segment {}",
+                            fx.effect_id, seg.id
+                        )));
+                    }
+                }
+                for m in &seg.masks {
+                    match m.shape.to_lowercase().as_str() {
+                        "circle" | "rect" | "linear" | "mirror" | "heart" | "star" => {}
+                        other => {
+                            return Err(ValidationError(format!(
+                                "unknown mask shape {other} on segment {}",
+                                seg.id
+                            )));
+                        }
+                    }
+                    if !m.width.is_finite() || !m.height.is_finite() || m.width <= 0.0 || m.height <= 0.0
+                    {
+                        return Err(ValidationError(format!(
+                            "bad mask size {}/{} on segment {} (want > 0)",
+                            m.width, m.height, seg.id
+                        )));
+                    }
+                    if !(0.0..=1.0).contains(&m.feather) {
+                        return Err(ValidationError(format!(
+                            "bad mask feather {} on segment {} (want 0..1)",
+                            m.feather, seg.id
+                        )));
+                    }
+                }
             }
         }
     }

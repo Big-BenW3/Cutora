@@ -1641,6 +1641,7 @@ dependencies = [
 name = "cutora-persist"
 version = "0.1.0"
 dependencies = [
+ "cutora-effects",
  "cutora-model",
  "cutora-time",
  "serde",

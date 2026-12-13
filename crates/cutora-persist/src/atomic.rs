@@ -21,18 +21,10 @@ pub fn load_bundle(dir: &Path) -> Result<cutora_model::ProjectBundle, PersistErr
         .map_err(|source| PersistError::Decode { path: project_p.clone(), source })?;
     check_version(&project_p, &project.version)?;
 
-    let scenes: Vec<cutora_model::scene::Scene> = if tracks_p.exists() {
-        serde_json::from_str(&read(&tracks_p)?)
-            .map_err(|source| PersistError::Decode { path: tracks_p.clone(), source })?
-    } else {
-        Vec::new()
-    };
-    let materials: Vec<cutora_model::Material> = if materials_p.exists() {
-        serde_json::from_str(&read(&materials_p)?)
-            .map_err(|source| PersistError::Decode { path: materials_p.clone(), source })?
-    } else {
-        Vec::new()
-    };
+    let scenes: Vec<cutora_model::scene::Scene> = serde_json::from_str(&read(&tracks_p)?)
+        .map_err(|source| PersistError::Decode { path: tracks_p.clone(), source })?;
+    let materials: Vec<cutora_model::Material> = serde_json::from_str(&read(&materials_p)?)
+        .map_err(|source| PersistError::Decode { path: materials_p.clone(), source })?;
     // Keyframes live inside segments in V1; file reserved for flat export compat.
     if keyframes_p.exists() {
         let _raw = read(&keyframes_p)?;

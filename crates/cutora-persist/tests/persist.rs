@@ -94,7 +94,7 @@ fn save_bundle_atomic_round_trip() {
     let dir = std::env::temp_dir().join(format!("cutcut-persist-atomic-{}", std::process::id()));
     let _ = fs::remove_dir_all(&dir);
     fs::create_dir_all(&dir).unwrap();
-    let mut bundle = make_bundle();
+    let bundle = make_bundle();
     save_bundle_atomic(&dir, &bundle).unwrap();
     let loaded = load_bundle(&dir).unwrap();
     assert_eq!(bundle, loaded);
@@ -212,6 +212,36 @@ fn validate_rejects_missing_material() {
 fn validate_passes_on_clean_bundle() {
     let bundle = make_bundle();
     validate_bundle(&bundle).unwrap();
+}
+
+#[test]
+fn validate_rejects_bad_speed_volume_alpha() {
+    let mut bundle = make_bundle();
+    bundle.scenes[0].tracks[0].segments[0].speed = 99.0;
+    assert!(format!("{:?}", validate_bundle(&bundle).unwrap_err()).contains("bad speed"));
+    let mut bundle = make_bundle();
+    bundle.scenes[0].tracks[0].segments[0].volume = -1.0;
+    assert!(format!("{:?}", validate_bundle(&bundle).unwrap_err()).contains("bad volume"));
+    let mut bundle = make_bundle();
+    bundle.scenes[0].tracks[0].segments[0].transform.alpha = 5.0;
+    assert!(format!("{:?}", validate_bundle(&bundle).unwrap_err()).contains("bad alpha"));
+}
+
+#[test]
+fn validate_rejects_unknown_effect_and_mask() {
+    let mut bundle = make_bundle();
+    bundle.scenes[0].tracks[0].segments[0].effects.push(cutora_model::EffectInstance {
+        effect_id: "nope".into(),
+        params: Default::default(),
+        enabled: true,
+    });
+    assert!(format!("{:?}", validate_bundle(&bundle).unwrap_err()).contains("unknown effect"));
+    let mut bundle = make_bundle();
+    bundle.scenes[0].tracks[0].segments[0].masks.push(cutora_model::MaskInstance {
+        shape: "blob".into(),
+        ..Default::default()
+    });
+    assert!(format!("{:?}", validate_bundle(&bundle).unwrap_err()).contains("unknown mask shape"));
 }
 
 #[test]
