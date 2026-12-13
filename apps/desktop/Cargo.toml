@@ -1,0 +1,29 @@
+[package]
+name = "cutora-desktop"
+version = "0.1.0"
+edition = "2024"
+
+[[bin]]
+name = "cutcut-desktop"
+path = "src/main.rs"
+
+[lib]
+name = "cutora_desktop"
+path = "src/lib.rs"
+
+[lints]
+workspace = true
+
+[dependencies]
+cutora-time = { workspace = true }
+cutora-model = { workspace = true }
+cutora-params = { workspace = true }
+cutora-editor = { workspace = true }
+cutora-actions = { workspace = true }
+cutora-gpu = { workspace = true }
+tracing = { workspace = true }
+gpui = { version = "0.2.2", optional = true }
+
+[features]
+gui = ["dep:gpui", "cutora-gpu/wgpu"]
+default = []
