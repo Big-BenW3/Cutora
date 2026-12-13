@@ -5,11 +5,14 @@
 
 mod job;
 pub mod progress;
+mod wav;
+
+pub use wav::{read_wav_header, write_wav_stereo};
 
 use crate::progress::parse_progress_line;
 use cutora_time::MediaTime;
 use std::io::BufRead;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::atomic::AtomicBool;
 use std::sync::Arc;
@@ -200,6 +203,10 @@ pub fn encode_rawvideo(
 }
 
 fn which_ffmpeg() -> Option<PathBuf> {
+    // Pinned prebuilts / CUTORA_FFMPEG_BIN / PATH pair first (same as media).
+    if let Ok(bins) = cutora_media::FfmpegBins::resolve() {
+        return Some(bins.ffmpeg);
+    }
     if let Ok(p) = std::env::var("CUTORA_FFMPEG_BIN") {
         let p = PathBuf::from(p);
         if p.exists() { return Some(p); }
@@ -211,6 +218,56 @@ fn which_ffmpeg() -> Option<PathBuf> {
         }
     }
     None
+}
+
+/// Mux `audio_pcm` (stereo f32) into a finished video file.
+///
+/// Writes a temp WAV next to `video_path`, runs
+/// `ffmpeg -i video -i audio -c:v copy -c:a aac -shortest out`, then removes
+/// temps. On mux failure the video-only file is preserved at `video_path`
+/// and the error is returned (caller decides whether to surface or keep video).
+pub fn mux_audio(
+    ffmpeg: &Path,
+    video_path: &Path,
+    audio_pcm: &[f32],
+    rate: u32,
+    out: &Path,
+) -> Result<(), ExportError> {
+    if audio_pcm.is_empty() {
+        // Nothing to mux: move/copy video to the final name.
+        if video_path != out {
+            std::fs::rename(video_path, out).map_err(ExportError::Io)?;
+        }
+        return Ok(());
+    }
+    let wav_path = video_path.with_extension("mix.wav");
+    write_wav_stereo(&wav_path, audio_pcm, rate).map_err(ExportError::Io)?;
+    let status = Command::new(ffmpeg)
+        .args(["-y", "-i"])
+        .arg(video_path)
+        .args(["-i"])
+        .arg(&wav_path)
+        .args(["-c:v", "copy", "-c:a", "aac", "-b:a", "160k", "-shortest", "-movflags", "+faststart"])
+        .arg(out)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped())
+        .output()
+        .map_err(ExportError::Io)?;
+    let _ = std::fs::remove_file(&wav_path);
+    if !status.status.success() {
+        let tail = String::from_utf8_lossy(&status.stderr);
+        let tail: String = tail.lines().rev().take(2).collect::<Vec<_>>().join(" | ");
+        // Keep the video-only file for diagnosis; report the cause + fix.
+        return Err(ExportError::Encode(format!(
+            "audio mux failed: {tail} (fix: check the timeline has audio and ffmpeg has aac)"
+        )));
+    }
+    // Mux wrote `out`; remove the video-only temp when it differs.
+    if video_path != out {
+        let _ = std::fs::remove_file(video_path);
+    }
+    Ok(())
 }
 
 #[cfg(test)]

@@ -324,8 +324,19 @@ fn dispatch(cli: Cli) -> Result<(), (i32, String)> {
             let at_us = parse_user_time(&at).map_err(|e| (2, e))?;
             let b = cutora_persist::load_bundle(&cli.dir).map_err(|e| (4, e.to_string()))?;
             let scene = b.scenes.iter().find(|s| s.is_main).ok_or((4, "no main scene".to_owned()))?;
-            let nodes = cutora_compositor::build_scene(&b, &scene.id, cutora_time::MediaTime(at_us));
             let height = (width as f64 * b.project.canvas.height as f64 / b.project.canvas.width as f64) as u32;
+            let height = height.max(1);
+            // Real decode: FFmpeg when present, stub only as an explicit fallback.
+            let (lib, backend) = real_backend(&cli.dir, &b);
+            let scene_id = scene.id.clone();
+            let nodes = cutora_compositor::build_scene_with(
+                &b,
+                &scene_id,
+                cutora_time::MediaTime(at_us),
+                &|seg, mat, src_us| {
+                    decode_for_preview(&lib, backend.as_ref(), seg, mat, src_us, width, height)
+                },
+            );
             let rgba = cutora_compositor::compose_frame(&nodes, width, height)
                 .map_err(|e| (4, e.to_string()))?;
             save_png(&out, width, height, &rgba).map_err(|e| (4, e.to_string()))?;
@@ -338,25 +349,64 @@ fn dispatch(cli: Cli) -> Result<(), (i32, String)> {
             let qual = match quality.as_str() { "low" => cutora_export::ExportQuality::Low, "medium" => cutora_export::ExportQuality::Medium, "very_high" => cutora_export::ExportQuality::VeryHigh, _ => cutora_export::ExportQuality::High };
             let width = b.project.canvas.width;
             let height = b.project.canvas.height;
-            let opts = cutora_export::ExportOptions { format: fmt, quality: qual, fps, include_audio, width, height, out: out.clone() };
             let duration = b.project.duration_us.max(1);
             let scene = b.scenes.iter().find(|s| s.is_main).ok_or((4, "no main scene".to_owned()))?;
             let step_us = 1_000_000i64 / fps.max(1) as i64;
-            // Stream frames one at a time (never buffer the whole timeline).
             let scene_id = scene.id.clone();
+            // Real decode backend (shared across frames via Arc).
+            let (lib, backend) = real_backend(&cli.dir, &b);
+            let lib = std::sync::Arc::new(lib);
+            let backend: std::sync::Arc<dyn cutora_media::DecodeBackend> = backend;
+            // Audio mix upfront (offline, flat memory: one PCM buffer for the timeline).
+            let audio_pcm: Option<(Vec<f32>, u32)> = if include_audio {
+                let provider = FfmpegAudioProvider::open(&cli.dir, &b);
+                let pcm = cutora_audio::mix_timeline_stereo(&b, &provider, 0, duration, 48_000);
+                let audible = pcm.iter().any(|&v| v.abs() > 0.001);
+                if audible { Some((pcm, 48_000)) } else { None }
+            } else {
+                None
+            };
+            // When muxing audio, encode video to a temp file first.
+            let (video_out, final_out) = match &audio_pcm {
+                Some(_) => {
+                    let mut tmp = out.clone();
+                    let ext = match fmt {
+                        cutora_export::ExportFormat::WebM => "video.tmp.webm",
+                        _ => "video.tmp.mp4",
+                    };
+                    tmp.set_extension(ext);
+                    (tmp, Some(out.clone()))
+                }
+                None => (out.clone(), None),
+            };
+            let opts = cutora_export::ExportOptions { format: fmt, quality: qual, fps, include_audio, width, height, out: video_out.clone() };
+            // Stream frames one at a time (never buffer the whole timeline).
             let n_frames = ((duration + step_us - 1) / step_us).max(1) as usize;
-            let black = vec![0u8; width as usize * height as usize * 3];
-            let frames = (0..n_frames).map(move |i| {
-                let t = i as i64 * step_us;
-                let nodes = cutora_compositor::build_scene(&b, &scene_id, cutora_time::MediaTime(t));
-                let rgb = match cutora_compositor::compose_frame(&nodes, width, height) {
-                    Ok(rgba) => rgba.chunks(4).flat_map(|c| [c[0], c[1], c[2]]).collect(),
-                    Err(e) => {
-                        eprintln!("export warning: frame at {t}us failed to compose ({e}), using black");
-                        black.clone()
-                    }
-                };
-                (cutora_time::MediaTime(t), rgb)
+            let frames = (0..n_frames).map({
+                let lib = lib.clone();
+                let backend = backend.clone();
+                let b = b.clone();
+                move |i| {
+                    let t = i as i64 * step_us;
+                    let nodes = cutora_compositor::build_scene_with(
+                        &b,
+                        &scene_id,
+                        cutora_time::MediaTime(t),
+                        &|seg, mat, src_us| {
+                            decode_for_preview(
+                                &lib, backend.as_ref(), seg, mat, src_us, width, height,
+                            )
+                        },
+                    );
+                    let rgb = match cutora_compositor::compose_frame(&nodes, width, height) {
+                        Ok(rgba) => rgba.chunks(4).flat_map(|c| [c[0], c[1], c[2]]).collect(),
+                        Err(e) => {
+                            eprintln!("export warning: frame at {t}us failed to compose ({e}), using black");
+                            vec![0u8; width as usize * height as usize * 3]
+                        }
+                    };
+                    (cutora_time::MediaTime(t), rgb)
+                }
             });
             let cancel = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
             let mut last_pct = 0.0f32;
@@ -366,6 +416,27 @@ fn dispatch(cli: Cli) -> Result<(), (i32, String)> {
                     println!("{}", serde_json::json!({"pct": pct, "eta_s": eta}));
                 }
             });
+            // Mux audio when present (video-only file is replaced by the muxed output).
+            let result = match (result.success, &audio_pcm, &final_out) {
+                (true, Some((pcm, rate)), Some(final_path)) => {
+                    let ffmpeg = which_ffmpeg().ok_or((4, "ffmpeg not found (fix: install ffmpeg or set CUTORA_FFMPEG_BIN)".to_owned())).map_err(|e| e)?;
+                    match cutora_export::mux_audio(&ffmpeg, &video_out, pcm, *rate, final_path) {
+                        Ok(()) => cutora_export::ExportResult {
+                            success: true,
+                            output: Some(final_path.clone()),
+                            error: None,
+                            cancelled: false,
+                        },
+                        Err(e) => cutora_export::ExportResult {
+                            success: false,
+                            output: None,
+                            error: Some(e.to_string()),
+                            cancelled: false,
+                        },
+                    }
+                }
+                _ => result,
+            };
             out_json(
                 cli.json,
                 serde_json::json!({"success": result.success, "output": result.output.map(|p| p.display().to_string()), "error": result.error, "cancelled": result.cancelled}),
@@ -385,8 +456,11 @@ fn probe_import(path: &std::path::Path) -> Option<(i64, Option<f32>)> {
     Some((info.duration_us, fps))
 }
 
-/// Locate ffmpeg binary (PATH or CUTORA_FFMPEG_BIN).
+/// Locate ffmpeg binary (PATH, CUTORA_FFMPEG_BIN or pinned media cache).
 fn which_ffmpeg() -> Option<PathBuf> {
+    if let Ok(bins) = cutora_media::FfmpegBins::resolve() {
+        return Some(bins.ffmpeg);
+    }
     if let Ok(p) = std::env::var("CUTORA_FFMPEG_BIN") {
         let p = PathBuf::from(p);
         if p.exists() { return Some(p); }
@@ -401,9 +475,91 @@ fn which_ffmpeg() -> Option<PathBuf> {
     None
 }
 
+/// Real decode backend: FFmpeg when present, stub only as an explicit fallback.
+/// The boolean in the log tells the user which path renders their frames.
+fn real_backend(
+    dir: &std::path::Path,
+    bundle: &cutora_model::ProjectBundle,
+) -> (
+    cutora_compositor::MediaLibrary,
+    std::sync::Arc<dyn cutora_media::DecodeBackend>,
+) {
+    let lib = cutora_compositor::MediaLibrary::new(dir.to_path_buf(), bundle);
+    match cutora_media::FfmpegMedia::open() {
+        Ok(m) => (lib, std::sync::Arc::new(m)),
+        Err(e) => {
+            eprintln!("warning: ffmpeg unavailable ({e}); preview/export renders placeholder frames (fix: install ffmpeg)");
+            (lib, std::sync::Arc::new(cutora_media::StubDecode))
+        }
+    }
+}
+
+/// Decode one frame for preview/export, scaling images down to render size.
+/// Returns `None` for audio-only (caller falls back to placeholder).
+fn decode_for_preview(
+    lib: &cutora_compositor::MediaLibrary,
+    backend: &dyn cutora_media::DecodeBackend,
+    seg: &cutora_model::scene::Segment,
+    mat: &cutora_model::Material,
+    src_us: i64,
+    _render_w: u32,
+    _render_h: u32,
+) -> Option<cutora_media::Frame> {
+    if mat.kind == cutora_model::MaterialKind::Audio {
+        return None;
+    }
+    if mat.path.is_empty() {
+        return None; // text/sticker generated by the scene builder
+    }
+    let path = lib.resolve(&seg.material_id)?;
+    // Images decode at native resolution (compositor scales); video seeks exactly.
+    backend.decode_frame(&path, cutora_time::MediaTime(src_us.max(0))).ok()
+}
+
+/// FFmpeg audio provider for the offline timeline mixer.
+/// Missing files decode to silence (logged once); missing ffmpeg yields
+/// silence for everything (the export still succeeds video-only when the
+/// caller passes `include_audio=false`, otherwise ffmpeg is required anyway).
+struct FfmpegAudioProvider {
+    bins: Option<cutora_media::FfmpegBins>,
+    dir: PathBuf,
+    materials: std::collections::HashMap<String, cutora_model::Material>,
+}
+
+impl FfmpegAudioProvider {
+    fn open(dir: &std::path::Path, bundle: &cutora_model::ProjectBundle) -> Self {
+        Self {
+            bins: cutora_media::FfmpegBins::resolve().ok(),
+            dir: dir.to_path_buf(),
+            materials: bundle.materials.iter().map(|m| (m.id.clone(), m.clone())).collect(),
+        }
+    }
+}
+
+impl cutora_audio::AudioProvider for FfmpegAudioProvider {
+    fn decode(&self, material_id: &str, start_us: i64, dur_us: i64, out_rate: u32) -> Vec<f32> {
+        let Some(mat) = self.materials.get(material_id) else {
+            return vec![0.0; ((dur_us.max(0) as f64 / 1_000_000.0) * out_rate as f64).round() as usize * 2];
+        };
+        if mat.path.is_empty() {
+            return vec![0.0; ((dur_us.max(0) as f64 / 1_000_000.0) * out_rate as f64).round() as usize * 2];
+        }
+        let Some(bins) = &self.bins else {
+            return vec![0.0; ((dur_us.max(0) as f64 / 1_000_000.0) * out_rate as f64).round() as usize * 2];
+        };
+        let rel = std::path::Path::new(&mat.path);
+        let path = self.dir.join(rel.strip_prefix("/").unwrap_or(rel));
+        cutora_media::audio_f32(bins, &path, start_us.max(0), dur_us.max(0), None, out_rate)
+            .unwrap_or_else(|e| {
+                eprintln!("warning: audio decode failed for {} ({e}); using silence", path.display());
+                vec![0.0; ((dur_us.max(0) as f64 / 1_000_000.0) * out_rate as f64).round() as usize * 2]
+            })
+    }
+}
+
 fn save_png(path: &PathBuf, width: u32, height: u32, rgba: &[u8]) -> std::io::Result<()> {
     let file = std::fs::File::create(path)?;
-    let mut encoder = image::codecs::png::PngEncoder::new(file);
+    let encoder = image::codecs::png::PngEncoder::new(file);
     encoder.write_image(rgba, width, height, image::ColorType::Rgba8.into())
         .map_err(|e| std::io::Error::new(std::io::ErrorKind::Other, e.to_string()))?;
     Ok(())
