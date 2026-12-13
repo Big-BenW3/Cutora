@@ -26,6 +26,8 @@ impl CommandManager {
     }
 
     /// Execute command (validate -> quantise -> mutate), push inverse.
+    /// A failed command restores the pre-execution bundle, so dispatch is
+    /// atomic: callers never observe a half-applied mutation.
     pub fn execute(
         &mut self,
         bundle: &mut ProjectBundle,
@@ -33,7 +35,10 @@ impl CommandManager {
         fps: Fps,
     ) -> Result<UndoId, EditorError> {
         let before = bundle.clone();
-        ops::apply(bundle, cmd, fps)?;
+        if let Err(e) = ops::apply(bundle, cmd, fps) {
+            *bundle = before;
+            return Err(e);
+        }
         let id = self.next_id;
         self.next_id += 1;
         self.undo.push((id, before));

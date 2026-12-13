@@ -230,6 +230,8 @@ impl McpSession {
             "element_set_text" => format!("text {}", seg_label("clip")),
             "mask_add" => format!("mask {} shape={}", seg_label("clip"), t("shape")),
             "mask_clear" => format!("clear masks {}", seg_label("clip")),
+            "transition_set" => format!("transition {} {} on {}", t("kind"), t("duration_us"), seg_label("clip")),
+            "transition_clear" => format!("clear transition {}", seg_label("clip")),
             "track_set" => format!("set lane {}", t("id")),
             "media_remove" => format!("remove media {}", t("id")),
             "captions_import" => format!("import captions to lane {}", t("track")),
@@ -649,6 +651,54 @@ impl McpSession {
                 let undo_id = dispatch(&mut self.editor, Command::MaskClear { seg: clip })?;
                 Ok(serde_json::json!({"undo_id": undo_id}))
             }
+            "transition_set" => {
+                let clip = Self::parse_seg(&Self::get_str(&args, "clip")?)?;
+                let kind = match Self::get_str(&args, "kind")?.to_lowercase().as_str() {
+                    "dissolve" | "cross-dissolve" | "cross_dissolve" => {
+                        cutora_model::TransitionKind::Dissolve
+                    }
+                    "wipe-left" | "wipe_left" => cutora_model::TransitionKind::WipeLeft,
+                    "wipe-right" | "wipe_right" => cutora_model::TransitionKind::WipeRight,
+                    "wipe-up" | "wipe_up" => cutora_model::TransitionKind::WipeUp,
+                    "wipe-down" | "wipe_down" => cutora_model::TransitionKind::WipeDown,
+                    "fade-black" | "fade_black" | "fade-to-black" => {
+                        cutora_model::TransitionKind::FadeBlack
+                    }
+                    "fade-white" | "fade_white" | "fade-to-white" => {
+                        cutora_model::TransitionKind::FadeWhite
+                    }
+                    other => {
+                        return Err(McpError::InvalidParams {
+                            method: "tools/call".into(),
+                            message: format!("unknown transition kind {other:?}"),
+                            fix: "use dissolve|wipe-left|wipe-right|wipe-up|wipe-down|fade-black|fade-white".into(),
+                        });
+                    }
+                };
+                let duration_us = args
+                    .get("duration_us")
+                    .and_then(|v| v.as_i64())
+                    .or_else(|| args.get("duration").and_then(|v| self.parse_time(v).ok()))
+                    .ok_or_else(|| McpError::InvalidParams {
+                        method: "tools/call".into(),
+                        message: "missing arg \"duration_us\" (or \"duration\" like \"0.5s\")".into(),
+                        fix: "pass {\"duration_us\": 500000}".into(),
+                    })?;
+                let undo_id = dispatch(
+                    &mut self.editor,
+                    Command::SetTransition {
+                        seg: clip,
+                        transition: Some(cutora_model::TransitionSpec { kind, duration_us }),
+                    },
+                )?;
+                Ok(serde_json::json!({"undo_id": undo_id}))
+            }
+            "transition_clear" => {
+                let clip = Self::parse_seg(&Self::get_str(&args, "clip")?)?;
+                let undo_id =
+                    dispatch(&mut self.editor, Command::SetTransition { seg: clip, transition: None })?;
+                Ok(serde_json::json!({"undo_id": undo_id}))
+            }
             "track_set" => {
                 let track = Self::parse_track(&Self::get_str(&args, "id")?)?;
                 let opt_bool = |k: &str| args.get(k).and_then(|v| v.as_bool());
@@ -862,11 +912,13 @@ impl McpSession {
                         "transform": s.transform,
                         "speed": s.speed,
                         "reverse": s.reverse,
+                        "optical_flow": s.optical_flow,
                         "effects": s.effects,
                         "masks": s.masks,
                         "text": s.text,
                         "fade_in_us": s.fade_in_us,
                         "fade_out_us": s.fade_out_us,
+                        "transition_in": s.transition_in,
                         "extra_refs": s.extra_refs,
                         "keyframes": s.keyframes,
                     }));
@@ -1616,5 +1668,27 @@ mod tests {
             .call_tool("captions_import", serde_json::json!({"track": track, "srt": "garbage"}))
             .unwrap_err();
         assert!(format!("{err}").contains("SRT"));
+    }
+
+    #[test]
+    fn transition_tools_gate_and_validate() {
+        let mut s = test_session(true);
+        let seg = s.bundle().scenes[0].tracks[0].segments[0].id.to_string();
+        // Valid call gates (stores args, touches nothing).
+        let args = serde_json::json!({"clip": seg, "kind": "dissolve", "duration_us": 500_000});
+        let err = s.call_tool("transition_set", args.clone()).unwrap_err();
+        let rpc = err.to_rpc();
+        assert_eq!(rpc.code, 4001);
+        let token = rpc.data["confirm_token"].as_str().unwrap().to_owned();
+        assert_eq!(s.pending.get(&token).unwrap().args, args);
+        assert!(s.bundle().scenes[0].tracks[0].segments[0].transition_in.is_none());
+        let err = s.call_tool("transition_clear", serde_json::json!({"clip": seg})).unwrap_err();
+        assert_eq!(err.to_rpc().code, 4001);
+        // Ungated: unknown kind rejected before any state change.
+        let mut u = test_session(false);
+        let err = u
+            .call_tool("transition_set", serde_json::json!({"clip": seg, "kind": "swirl"}))
+            .unwrap_err();
+        assert!(format!("{err}").contains("unknown transition kind"));
     }
 }

@@ -246,6 +246,30 @@ fn validate_rejects_unknown_effect_and_mask() {
 }
 
 #[test]
+fn validate_checks_transitions() {
+    use cutora_model::{TransitionKind, TransitionSpec};
+    // Fade on a lone clip: valid.
+    let mut bundle = make_bundle();
+    bundle.scenes[0].tracks[0].segments[0].transition_in = Some(TransitionSpec {
+        kind: TransitionKind::FadeBlack,
+        duration_us: 500_000,
+    });
+    validate_bundle(&bundle).unwrap();
+    // Dissolve with no neighbour: invalid.
+    bundle.scenes[0].tracks[0].segments[0].transition_in = Some(TransitionSpec {
+        kind: TransitionKind::Dissolve,
+        duration_us: 500_000,
+    });
+    assert!(format!("{:?}", validate_bundle(&bundle).unwrap_err()).contains("abutting"));
+    // Zero duration: invalid.
+    bundle.scenes[0].tracks[0].segments[0].transition_in = Some(TransitionSpec {
+        kind: TransitionKind::FadeBlack,
+        duration_us: 0,
+    });
+    assert!(format!("{:?}", validate_bundle(&bundle).unwrap_err()).contains("bad transition"));
+}
+
+#[test]
 fn legacy_import_maps_tracks() {
     // Build a minimal timeline draft_content.json.
     let draft = serde_json::json!({

@@ -107,6 +107,7 @@ fn action_list_returns_catalogue() {
         "set-transform", "set-speed", "set-reverse", "set-volume",
         "set-fade", "set-visible", "set-text",
         "effect-set", "effect-detach", "mask-add", "mask-clear",
+        "transition-set", "transition-clear",
         "keyframe-set", "keyframe-clear",
     ] {
         assert!(names.contains(&required), "missing action {required}");
@@ -145,6 +146,8 @@ fn action_command_maps_all_catalogue_names() {
         ("effect-detach", serde_json::json!({"id": seg, "effect_id": "effect:grade"})),
         ("mask-add", serde_json::json!({"id": seg})),
         ("mask-clear", serde_json::json!({"id": seg})),
+        ("transition-set", serde_json::json!({"id": seg, "kind": "dissolve", "duration_us": 500_000})),
+        ("transition-clear", serde_json::json!({"id": seg})),
         ("keyframe-set", serde_json::json!({"id": seg, "property": "volume", "at": 0, "value": 1.0})),
         ("keyframe-clear", serde_json::json!({"id": seg, "property": "volume"})),
     ];

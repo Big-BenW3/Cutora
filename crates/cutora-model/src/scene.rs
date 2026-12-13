@@ -245,6 +245,44 @@ impl Default for TextContent {
     }
 }
 
+/// A transition into the head of a clip (blends from the abutting left
+/// neighbour, or from black/white for fades).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct TransitionSpec {
+    /// Transition kind.
+    pub kind: TransitionKind,
+    /// Duration in timeline µs, claimed from both sides of the cut.
+    pub duration_us: i64,
+}
+
+/// Transition kinds (V1).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum TransitionKind {
+    /// Cross-dissolve between neighbours.
+    #[default]
+    Dissolve,
+    /// Wipe revealing the new clip from the left.
+    WipeLeft,
+    /// Wipe revealing the new clip from the right.
+    WipeRight,
+    /// Wipe revealing the new clip from the top.
+    WipeUp,
+    /// Wipe revealing the new clip from the bottom.
+    WipeDown,
+    /// Fade in from black.
+    FadeBlack,
+    /// Fade in from white.
+    FadeWhite,
+}
+
+impl Default for TransitionSpec {
+    fn default() -> Self {
+        Self { kind: TransitionKind::Dissolve, duration_us: 0 }
+    }
+}
+
 /// One clip on a lane.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -300,6 +338,10 @@ pub struct Segment {
     /// Fade out duration us.
     #[serde(default)]
     pub fade_out_us: i64,
+    /// Transition into the head of this clip (blends from the abutting
+    /// left neighbour, or from black/white for fades). `None` = hard cut.
+    #[serde(default)]
+    pub transition_in: Option<TransitionSpec>,
 }
 
 impl Default for Segment {
@@ -324,6 +366,7 @@ impl Default for Segment {
             text: None,
             fade_in_us: 0,
             fade_out_us: 0,
+            transition_in: None,
         }
     }
 }

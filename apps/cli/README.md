@@ -17,6 +17,8 @@ cutora track-add --lane text_manual --name Titles
 cutora track-set <lane> --muted true
 cutora track-remove <lane>
 cutora clip-add --track <lane> --at 0s --duration 4s
+cutora transition-add --clip <id> --kind dissolve --duration 0.5s
+cutora transition-clear --clip <id>
 cutora effect-attach --clip <id> --effect chroma-key
 cutora effect-set --clip <id> --effect grade --params '{"exposure": 1.0}'
 cutora effect-detach --clip <id> --effect grade

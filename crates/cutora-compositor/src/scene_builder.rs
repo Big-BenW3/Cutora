@@ -60,7 +60,7 @@ where
         if track.hidden {
             continue;
         }
-        for seg in &track.segments {
+        for (ci, seg) in track.segments.iter().enumerate() {
             if !seg.visible {
                 continue;
             }
@@ -68,39 +68,11 @@ where
                 continue;
             }
             let local_us = t.as_micros() - seg.target.start;
-            // Source timestamp with speed/reverse (mirrors MediaLibrary).
-            let speed = if seg.speed.is_finite() && seg.speed > 0.0 { seg.speed } else { 1.0 };
-            let mut src_offset = (local_us as f32 / speed).round() as i64;
-            if seg.reverse {
-                let src_dur = seg.source.as_ref().map(|s| s.duration).unwrap_or(seg.target.duration);
-                src_offset = (src_dur as f32 / speed).round() as i64 - src_offset;
-            }
-            let src_us = seg.source.as_ref().map(|s| s.start).unwrap_or(0) + src_offset;
-            // Resolve material (empty = generated text/sticker).
-            let mat = bundle.materials.iter().find(|m| m.id == seg.material_id);
-            // Audio lanes never produce video nodes.
-            if track.track_type == cutora_model::scene::TrackType::Audio {
+            let src_us = source_us_for(seg, local_us);
+            let Some((mut frame, generated_alpha)) =
+                generate_frame(bundle, track.track_type, seg, src_us, decode, canvas_w, canvas_h)
+            else {
                 continue;
-            }
-            let is_text_lane = matches!(
-                track.track_type,
-                cutora_model::scene::TrackType::TextManual | cutora_model::scene::TrackType::TextAuto
-            );
-            let (mut frame, generated_alpha) = if is_text_lane || seg.text.is_some() {
-                let (f, a) = text_frame(seg, mat, canvas_w, canvas_h);
-                (f, Some(a))
-            } else if track.track_type == cutora_model::scene::TrackType::Sticker {
-                (sticker_frame(seg, canvas_w / 4, canvas_h / 4), None)
-            } else if let Some(m) = mat {
-                if m.kind == cutora_model::MaterialKind::Audio {
-                    continue;
-                }
-                match decode(seg, m, src_us.max(0)) {
-                    Some(f) => (f, None),
-                    None => (placeholder_frame_for(seg), None),
-                }
-            } else {
-                (placeholder_frame_for(seg), None)
             };
             // Effect stack (may replace the frame for background modes + alpha).
             let mut fx_alpha = crate::apply_effect_stack(&mut frame, &seg.effects, lut);
@@ -113,7 +85,7 @@ where
             }
             // Mask stack (keyframed per mask).
             let masks = crate::eval_masks(seg, local_us);
-            let mask_alpha = if masks.iter().any(|m| m.enabled) {
+            let mut mask_alpha = if masks.iter().any(|m| m.enabled) {
                 let base = fx_alpha.unwrap_or_else(|| vec![255u8; frame.width as usize * frame.height as usize]);
                 Some(cutora_masks::apply_masks_to_alpha(&base, &masks, frame.width, frame.height))
             } else {
@@ -121,6 +93,27 @@ where
             };
             let (transform, mut alpha, _volume) = crate::eval_transform(seg, local_us);
             alpha *= crate::transform::fade_factor(seg, local_us);
+            // Transition into the head: blends from the abutting left neighbour
+            // (dissolve/wipe) or from black/white (fades).
+            if let Some(tr) = seg.transition_in.as_ref() {
+                if tr.duration_us > 0 && local_us < tr.duration_us {
+                    apply_transition(
+                        tr,
+                        local_us,
+                        bundle,
+                        track,
+                        ci,
+                        decode,
+                        lut,
+                        canvas_w,
+                        canvas_h,
+                        &mut frame,
+                        &mut mask_alpha,
+                        &mut alpha,
+                        &mut nodes,
+                    );
+                }
+            }
             nodes.push(DrawNode {
                 seg_id: seg.id,
                 track_type: track.track_type,
@@ -135,6 +128,248 @@ where
     // Painter's order: track order wins, then explicit render_index.
     nodes.sort_by_key(|n| (n.render_index, n.track_type as i8));
     nodes
+}
+
+/// Map clip-local `local_us` to a source timestamp (speed + reverse aware).
+fn source_us_for(seg: &Segment, local_us: i64) -> i64 {
+    let speed = if seg.speed.is_finite() && seg.speed > 0.0 { seg.speed } else { 1.0 };
+    let mut src_offset = (local_us as f32 / speed).round() as i64;
+    if seg.reverse {
+        let src_dur = seg.source.as_ref().map(|s| s.duration).unwrap_or(seg.target.duration);
+        src_offset = (src_dur as f32 / speed).round() as i64 - src_offset;
+    }
+    seg.source.as_ref().map(|s| s.start).unwrap_or(0) + src_offset
+}
+
+/// Decode or generate the raw frame for one segment (no effects/masks yet).
+/// Returns `None` for audio-only lanes/materials (caller skips the node),
+/// otherwise the frame plus generated coverage alpha for text.
+fn generate_frame<F>(
+    bundle: &ProjectBundle,
+    track_type: cutora_model::scene::TrackType,
+    seg: &Segment,
+    src_us: i64,
+    decode: &F,
+    canvas_w: u32,
+    canvas_h: u32,
+) -> Option<(Frame, Option<Vec<u8>>)>
+where
+    F: Fn(&Segment, &cutora_model::Material, i64) -> Option<Frame>,
+{
+    use cutora_model::scene::TrackType;
+    // Audio lanes never produce video nodes.
+    if track_type == TrackType::Audio {
+        return None;
+    }
+    let mat = bundle.materials.iter().find(|m| m.id == seg.material_id);
+    let is_text_lane = matches!(
+        track_type,
+        TrackType::TextManual | TrackType::TextAuto
+    );
+    if is_text_lane || seg.text.is_some() {
+        let (f, a) = text_frame(seg, mat, canvas_w, canvas_h);
+        Some((f, Some(a)))
+    } else if track_type == TrackType::Sticker {
+        Some((sticker_frame(seg, canvas_w / 4, canvas_h / 4), None))
+    } else if let Some(m) = mat {
+        if m.kind == cutora_model::MaterialKind::Audio {
+            return None;
+        }
+        Some(match decode(seg, m, src_us.max(0)) {
+            Some(f) => (f, None),
+            None => (placeholder_frame_for(seg), None),
+        })
+    } else {
+        Some((placeholder_frame_for(seg), None))
+    }
+}
+
+/// Process a neighbour tail frame through its own effect + mask stacks.
+/// Returns the frame, the segment (for transform/alpha eval) and its coverage
+/// mask (`None` = fully opaque).
+fn neighbour_tail_frame<F, L>(
+    bundle: &ProjectBundle,
+    track: &cutora_model::scene::Track,
+    neighbour: &Segment,
+    decode: &F,
+    lut: &L,
+    canvas_w: u32,
+    canvas_h: u32,
+) -> Option<(Frame, Segment, Option<Vec<u8>>)>
+where
+    F: Fn(&Segment, &cutora_model::Material, i64) -> Option<Frame>,
+    L: Fn(&str) -> Option<cutora_effects::Lut3D>,
+{
+    if neighbour.target.duration <= 0 {
+        return None;
+    }
+    // Last frame of the neighbour (one microsecond before its end).
+    let tail_local = (neighbour.target.duration - 1).max(0);
+    let src_us = source_us_for(neighbour, tail_local);
+    let (mut frame, gen_alpha) = generate_frame(
+        bundle,
+        track.track_type,
+        neighbour,
+        src_us,
+        decode,
+        canvas_w,
+        canvas_h,
+    )?;
+    let mut fx_alpha = crate::apply_effect_stack(&mut frame, &neighbour.effects, lut);
+    if let Some(ta) = gen_alpha {
+        fx_alpha = Some(match fx_alpha {
+            Some(ea) => ea.iter().zip(ta.iter()).map(|(&e, &t)| ((e as u32 * t as u32) / 255) as u8).collect(),
+            None => ta,
+        });
+    }
+    let masks = crate::eval_masks(neighbour, tail_local);
+    let mask_alpha = if masks.iter().any(|m| m.enabled) {
+        let base = fx_alpha.unwrap_or_else(|| vec![255u8; frame.width as usize * frame.height as usize]);
+        Some(cutora_masks::apply_masks_to_alpha(&base, &masks, frame.width, frame.height))
+    } else {
+        fx_alpha
+    };
+    Some((frame, neighbour.clone(), mask_alpha))
+}
+
+/// Apply a head transition: blends `frame`/`mask_alpha`/`alpha` in place and
+/// pushes the neighbour under-node for dissolve/wipe. Fades need no neighbour.
+#[allow(clippy::too_many_arguments)]
+fn apply_transition<F, L>(
+    tr: &cutora_model::TransitionSpec,
+    local_us: i64,
+    bundle: &ProjectBundle,
+    track: &cutora_model::scene::Track,
+    ci: usize,
+    decode: &F,
+    lut: &L,
+    canvas_w: u32,
+    canvas_h: u32,
+    frame: &mut Frame,
+    mask_alpha: &mut Option<Vec<u8>>,
+    alpha: &mut f32,
+    nodes: &mut Vec<DrawNode>,
+) where
+    F: Fn(&Segment, &cutora_model::Material, i64) -> Option<Frame>,
+    L: Fn(&str) -> Option<cutora_effects::Lut3D>,
+{
+    use cutora_model::TransitionKind;
+    let p = (local_us as f32 / tr.duration_us.max(1) as f32).clamp(0.0, 1.0);
+    match tr.kind {
+        TransitionKind::FadeBlack | TransitionKind::FadeWhite => {
+            let fill = if tr.kind == TransitionKind::FadeBlack { 0u8 } else { 255u8 };
+            for px in frame.rgb24.chunks_exact_mut(3) {
+                for c in 0..3 {
+                    let v = px[c] as f32;
+                    px[c] = (v * p + fill as f32 * (1.0 - p)).round().clamp(0.0, 255.0) as u8;
+                }
+            }
+        }
+        TransitionKind::Dissolve
+        | TransitionKind::WipeLeft
+        | TransitionKind::WipeRight
+        | TransitionKind::WipeUp
+        | TransitionKind::WipeDown => {
+            // Abutting left neighbour required; without one the cut stays hard
+            // (persist validation rejects such timelines, this is a fallback).
+            let neighbour = (ci > 0).then(|| &track.segments[ci - 1]).filter(|n| {
+                n.visible && n.target.end() == track.segments[ci].target.start
+            });
+            let Some(neighbour) = neighbour else { return };
+            let Some((nframe, nseg, nmask)) =
+                neighbour_tail_frame(bundle, track, neighbour, decode, lut, canvas_w, canvas_h)
+            else {
+                return;
+            };
+            if nframe.width == 0 || nframe.height == 0 || nframe.rgb24.is_empty() {
+                return;
+            }
+            // Scale neighbour to our frame size when dimensions differ; its
+            // mask is resolution-dependent, so an ill-fitting mask is dropped
+            // rather than stretched (avoids smeared edges).
+            let (nframe, nmask) = if nframe.width != frame.width || nframe.height != frame.height {
+                (fit_frame(&nframe, frame.width, frame.height), None)
+            } else {
+                (nframe, nmask)
+            };
+            let tail = nseg.target.duration.max(1) - 1;
+            let (ntr, nalpha, _) = crate::eval_transform(&nseg, tail);
+            let nalpha = nalpha * crate::transform::fade_factor(&nseg, tail);
+            if tr.kind == TransitionKind::Dissolve {
+                // Blend neighbour tail under us; split alpha across both nodes.
+                // Neighbour mask coverage folds into its alpha first.
+                let nalpha = match nmask {
+                    Some(m) => {
+                        let mean: u32 = m.iter().map(|&v| v as u32).sum::<u32>() / m.len().max(1) as u32;
+                        nalpha * (mean as f32 / 255.0)
+                    }
+                    None => nalpha,
+                };
+                nodes.push(DrawNode {
+                    seg_id: nseg.id,
+                    track_type: track.track_type,
+                    frame: nframe,
+                    transform: ntr,
+                    alpha: nalpha * (1.0 - p),
+                    mask_alpha: None,
+                    render_index: track.segments[ci].render_index - 1,
+                });
+                *alpha *= p;
+            } else {
+                // Wipe: neighbour under us at full alpha; main masked to the
+                // revealed region.
+                nodes.push(DrawNode {
+                    seg_id: nseg.id,
+                    track_type: track.track_type,
+                    frame: nframe,
+                    transform: ntr,
+                    alpha: nalpha,
+                    mask_alpha: nmask,
+                    render_index: track.segments[ci].render_index - 1,
+                });
+                let w = frame.width as usize;
+                let h = frame.height as usize;
+                let mut wipe = vec![0u8; w * h];
+                for y in 0..h {
+                    for x in 0..w {
+                        let reveal = match tr.kind {
+                            TransitionKind::WipeLeft => (x as f32 + 0.5) / w as f32,
+                            TransitionKind::WipeRight => 1.0 - (x as f32 + 0.5) / w as f32,
+                            TransitionKind::WipeUp => (y as f32 + 0.5) / h as f32,
+                            _ => 1.0 - (y as f32 + 0.5) / h as f32,
+                        };
+                        wipe[y * w + x] = if reveal <= p { 255 } else { 0 };
+                    }
+                }
+                *mask_alpha = Some(match mask_alpha.take() {
+                    Some(base) => base
+                        .iter()
+                        .zip(wipe.iter())
+                        .map(|(&b, &m)| ((b as u32 * m as u32) / 255) as u8)
+                        .collect(),
+                    None => wipe,
+                });
+            }
+        }
+    }
+}
+
+/// Nearest-neighbour fit of one RGB24 frame to `w`x`h` (transition blend).
+fn fit_frame(src: &Frame, w: u32, h: u32) -> Frame {
+    if w == 0 || h == 0 || src.width == 0 || src.height == 0 || src.rgb24.is_empty() {
+        return Frame { width: w, height: h, rgb24: vec![0u8; w as usize * h as usize * 3] };
+    }
+    let mut out = vec![0u8; w as usize * h as usize * 3];
+    for y in 0..h as usize {
+        for x in 0..w as usize {
+            let sx = (x as u64 * src.width as u64 / w as u64).min(src.width as u64 - 1) as usize;
+            let sy = (y as u64 * src.height as u64 / h as u64).min(src.height as u64 - 1) as usize;
+            let sbase = (sy * src.width as usize + sx) * 3;
+            let dbase = (y * w as usize + x) * 3;
+            out[dbase..dbase + 3].copy_from_slice(&src.rgb24[sbase..sbase + 3]);
+        }
+    }
+    Frame { width: w, height: h, rgb24: out }
 }
 
 /// Dark placeholder so missing media is visible but never panics.
@@ -309,5 +544,129 @@ mod tests {
         let nodes = build_scene(&b, "s1", MediaTime(100_000));
         assert_eq!(nodes.len(), 1);
         assert!(nodes[0].mask_alpha.is_some());
+    }
+
+    fn two_abutting_red_blue() -> ProjectBundle {
+        // Two abutting clips: red 0..1s, blue 1..2s (placeholder frames are
+        // dark, so decode closures paint solid colours by material id).
+        let mut b = ProjectBundle::default();
+        b.project.canvas.width = 8;
+        b.project.canvas.height = 4;
+        b.materials.push(cutora_model::Material {
+            id: "red".into(),
+            kind: cutora_model::MaterialKind::Video,
+            path: "assets/video/red.mp4".into(),
+            duration_us: 1_000_000,
+            name: "red".into(),
+            ..Default::default()
+        });
+        b.materials.push(cutora_model::Material {
+            id: "blue".into(),
+            kind: cutora_model::MaterialKind::Video,
+            path: "assets/video/blue.mp4".into(),
+            duration_us: 1_000_000,
+            name: "blue".into(),
+            ..Default::default()
+        });
+        let mut segs = Vec::new();
+        for (i, (mat, start)) in [("red", 0), ("blue", 1_000_000)].into_iter().enumerate() {
+            let _ = i;
+            segs.push(Segment {
+                material_id: mat.into(),
+                target: TimeRange { start, duration: 1_000_000 },
+                source: Some(TimeRange { start: 0, duration: 1_000_000 }),
+                ..Default::default()
+            });
+        }
+        b.scenes.push(Scene {
+            id: "s1".into(),
+            name: "main".into(),
+            is_main: true,
+            tracks: vec![Track {
+                track_type: TrackType::VideoMain,
+                name: "MAIN".into(),
+                segments: segs,
+                ..Default::default()
+            }],
+        });
+        b
+    }
+
+    fn solid_decode(seg: &Segment, _mat: &cutora_model::Material, _src: i64) -> Option<Frame> {
+        let rgb = if seg.material_id == "red" { [255, 0, 0] } else { [0, 0, 255] };
+        let mut rgb24 = Vec::with_capacity(8 * 4 * 3);
+        for _ in 0..(8 * 4) {
+            rgb24.extend_from_slice(&rgb);
+        }
+        Some(Frame { width: 8, height: 4, rgb24 })
+    }
+
+    #[test]
+    fn dissolve_blends_neighbour_and_main_by_progress() {
+        let mut b = two_abutting_red_blue();
+        b.scenes[0].tracks[0].segments[1].transition_in = Some(cutora_model::TransitionSpec {
+            kind: cutora_model::TransitionKind::Dissolve,
+            duration_us: 400_000,
+        });
+        // 100ms into a 400ms dissolve (p = 0.25): two nodes.
+        let nodes = build_scene_with(&b, "s1", MediaTime(1_100_000), &solid_decode);
+        assert_eq!(nodes.len(), 2);
+        let under = nodes.iter().find(|n| n.render_index == -1).unwrap();
+        let main = nodes.iter().find(|n| n.render_index == 0).unwrap();
+        assert!((under.alpha - 0.75).abs() < 0.01, "under alpha {}", under.alpha);
+        assert!((main.alpha - 0.25).abs() < 0.01, "main alpha {}", main.alpha);
+        // Composited pixel is a red/blue blend, not pure either.
+        let rgba = crate::compose_frame(&nodes, 8, 4).unwrap();
+        let px = &rgba[0..3];
+        assert!(px[0] > 0 && px[2] > 0, "{px:?}");
+    }
+
+    #[test]
+    fn wipe_reveals_from_left() {
+        let mut b = two_abutting_red_blue();
+        b.scenes[0].tracks[0].segments[1].transition_in = Some(cutora_model::TransitionSpec {
+            kind: cutora_model::TransitionKind::WipeLeft,
+            duration_us: 400_000,
+        });
+        let nodes = build_scene_with(&b, "s1", MediaTime(1_100_000), &solid_decode);
+        assert_eq!(nodes.len(), 2);
+        // Left quarter revealed (main/blue), right still neighbour (red).
+        let rgba = crate::compose_frame(&nodes, 8, 4).unwrap();
+        let left = &rgba[0..3];
+        let right = &rgba[28..31]; // pixel x=7, y=0
+        assert!(left[2] > left[0], "left should be blue: {left:?}");
+        assert!(right[0] > right[2], "right should be red: {right:?}");
+    }
+
+    #[test]
+    fn fade_from_black_ramps_frame() {
+        let mut b = two_abutting_red_blue();
+        // Fade on the first clip: no neighbour needed.
+        b.scenes[0].tracks[0].segments[0].transition_in = Some(cutora_model::TransitionSpec {
+            kind: cutora_model::TransitionKind::FadeBlack,
+            duration_us: 400_000,
+        });
+        let nodes = build_scene_with(&b, "s1", MediaTime(100_000), &solid_decode);
+        assert_eq!(nodes.len(), 1);
+        let rgba = crate::compose_frame(&nodes, 8, 4).unwrap();
+        // p = 0.25 -> mostly black.
+        assert!(rgba[0] < 100, "{:?}", &rgba[0..3]);
+        let nodes = build_scene_with(&b, "s1", MediaTime(400_000), &solid_decode);
+        let rgba = crate::compose_frame(&nodes, 8, 4).unwrap();
+        assert!(rgba[0] > 200, "{:?}", &rgba[0..3]);
+    }
+
+    #[test]
+    fn transition_without_neighbour_stays_hard_cut() {
+        // Dissolve on the very first clip (no abutting neighbour): fallback.
+        let mut b = two_abutting_red_blue();
+        b.scenes[0].tracks[0].segments[0].transition_in = Some(cutora_model::TransitionSpec {
+            kind: cutora_model::TransitionKind::Dissolve,
+            duration_us: 200_000,
+        });
+        let nodes = build_scene_with(&b, "s1", MediaTime(100_000), &solid_decode);
+        assert_eq!(nodes.len(), 1);
+        let rgba = crate::compose_frame(&nodes, 8, 4).unwrap();
+        assert_eq!(&rgba[0..3], &[255, 0, 0]);
     }
 }

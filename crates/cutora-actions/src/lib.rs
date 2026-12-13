@@ -257,6 +257,37 @@ fn action_to_command(
         "mask-clear" => Ok(Command::MaskClear {
             seg: parse_seg(&get_str(&args, "clip").or_else(|_| get_str(&args, "id"))?)?,
         }),
+        "transition-set" => {
+            let kind = match get_str(&args, "kind")?.to_lowercase().as_str() {
+                "dissolve" | "cross-dissolve" | "cross_dissolve" => {
+                    cutora_model::TransitionKind::Dissolve
+                }
+                "wipe-left" | "wipe_left" => cutora_model::TransitionKind::WipeLeft,
+                "wipe-right" | "wipe_right" => cutora_model::TransitionKind::WipeRight,
+                "wipe-up" | "wipe_up" => cutora_model::TransitionKind::WipeUp,
+                "wipe-down" | "wipe_down" => cutora_model::TransitionKind::WipeDown,
+                "fade-black" | "fade_black" | "fade-to-black" => {
+                    cutora_model::TransitionKind::FadeBlack
+                }
+                "fade-white" | "fade_white" | "fade-to-white" => {
+                    cutora_model::TransitionKind::FadeWhite
+                }
+                other => return Err(EditorError::Invalid(format!("bad transition kind {other}"))),
+            };
+            let duration_us = args
+                .get("duration_us")
+                .and_then(|v| v.as_i64())
+                .or_else(|| args.get("duration").and_then(|v| v.as_i64()))
+                .ok_or_else(|| EditorError::Invalid("missing integer arg duration_us".to_owned()))?;
+            Ok(Command::SetTransition {
+                seg: parse_seg(&get_str(&args, "clip").or_else(|_| get_str(&args, "id"))?)?,
+                transition: Some(cutora_model::TransitionSpec { kind, duration_us }),
+            })
+        }
+        "transition-clear" => Ok(Command::SetTransition {
+            seg: parse_seg(&get_str(&args, "clip").or_else(|_| get_str(&args, "id"))?)?,
+            transition: None,
+        }),
         "keyframe-set" => Ok(Command::KeyframeSet {
             seg: parse_seg(&get_str(&args, "clip").or_else(|_| get_str(&args, "id"))?)?,
             property: get_str(&args, "property")?,

@@ -82,6 +82,14 @@ enum Cmd {
         #[arg(long, default_value = "0s")] at: String,
         #[arg(long, default_value = "4s")] duration: String,
     },
+    /// Set a head transition (dissolve/wipe/fade_black/fade_white).
+    TransitionAdd {
+        #[arg(long)] clip: String,
+        #[arg(long, default_value = "dissolve")] kind: String,
+        #[arg(long)] duration: String,
+    },
+    /// Clear a clip's head transition (hard cut).
+    TransitionClear { #[arg(long)] clip: String },
     /// Attach a named effect (e.g. chroma-key, background-blur, grade).
     EffectAttach {
         #[arg(long)] clip: String,
@@ -239,6 +247,20 @@ fn parse_lane_type(s: &str) -> Result<cutora_model::scene::TrackType, (i32, Stri
         "sticker" => Ok(TrackType::Sticker),
         "effect" => Ok(TrackType::Effect),
         _ => Err((2, "bad lane type (fix: video_main|video_overlay|text_manual|text_auto|audio|sticker|effect)".to_owned())),
+    }
+}
+
+fn parse_transition_kind(s: &str) -> Result<cutora_model::TransitionKind, (i32, String)> {
+    use cutora_model::TransitionKind;
+    match s.to_lowercase().as_str() {
+        "dissolve" | "cross-dissolve" | "cross_dissolve" => Ok(TransitionKind::Dissolve),
+        "wipe-left" | "wipe_left" => Ok(TransitionKind::WipeLeft),
+        "wipe-right" | "wipe_right" => Ok(TransitionKind::WipeRight),
+        "wipe-up" | "wipe_up" => Ok(TransitionKind::WipeUp),
+        "wipe-down" | "wipe_down" => Ok(TransitionKind::WipeDown),
+        "fade-black" | "fade_black" | "fade-to-black" => Ok(TransitionKind::FadeBlack),
+        "fade-white" | "fade_white" | "fade-to-white" => Ok(TransitionKind::FadeWhite),
+        _ => Err((2, "bad transition kind (fix: use dissolve|wipe-left|wipe-right|wipe-up|wipe-down|fade-black|fade-white)".to_owned())),
     }
 }
 
@@ -450,6 +472,27 @@ fn dispatch(cli: Cli) -> Result<(), (i32, String)> {
             ed.dispatch(cutora_editor::Command::Add { track, seg })
                 .map_err(|e| (4, e.to_string()))?;
             out_json(cli.json, serde_json::json!({"id": id}), format!("clip added {id}"));
+            Ok(())
+        }
+        Cmd::TransitionAdd { clip, kind, duration } => {
+            let mut ed = cutora_editor::Editor::open(&cli.dir).map_err(|e| (4, e.to_string()))?;
+            let seg = parse_seg(&clip)?;
+            let kind = parse_transition_kind(&kind)?;
+            let dur_us = parse_user_time(&duration).map_err(|e| (2, e))?;
+            ed.dispatch(cutora_editor::Command::SetTransition {
+                seg,
+                transition: Some(cutora_model::TransitionSpec { kind, duration_us: dur_us }),
+            })
+            .map_err(|e| (4, e.to_string()))?;
+            out_json(cli.json, serde_json::json!({"ok": true}), "transition set".to_owned());
+            Ok(())
+        }
+        Cmd::TransitionClear { clip } => {
+            let mut ed = cutora_editor::Editor::open(&cli.dir).map_err(|e| (4, e.to_string()))?;
+            let seg = parse_seg(&clip)?;
+            ed.dispatch(cutora_editor::Command::SetTransition { seg, transition: None })
+                .map_err(|e| (4, e.to_string()))?;
+            out_json(cli.json, serde_json::json!({"ok": true}), "transition cleared".to_owned());
             Ok(())
         }
         Cmd::EffectAttach { clip, effect } => {
@@ -1041,6 +1084,18 @@ mod tests {
         assert_eq!(parse_lane_type("captions").unwrap(), TrackType::TextAuto);
         assert_eq!(parse_lane_type("audio").unwrap(), TrackType::Audio);
         assert!(parse_lane_type("nope").is_err());
+    }
+
+    #[test]
+    fn transition_kind_parser_accepts_aliases() {
+        use cutora_model::TransitionKind;
+        assert_eq!(parse_transition_kind("dissolve").unwrap(), TransitionKind::Dissolve);
+        assert_eq!(parse_transition_kind("cross-dissolve").unwrap(), TransitionKind::Dissolve);
+        assert_eq!(parse_transition_kind("wipe-left").unwrap(), TransitionKind::WipeLeft);
+        assert_eq!(parse_transition_kind("WIPE_RIGHT").unwrap(), TransitionKind::WipeRight);
+        assert_eq!(parse_transition_kind("fade-to-black").unwrap(), TransitionKind::FadeBlack);
+        assert!(parse_transition_kind("swirl").is_err());
+        assert_eq!(parse_transition_kind("x").unwrap_err().0, 2);
     }
 
     #[test]

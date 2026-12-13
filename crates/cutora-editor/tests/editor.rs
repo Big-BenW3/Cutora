@@ -72,6 +72,16 @@ fn segs(bundle: &ProjectBundle) -> usize {
     bundle.scenes[0].tracks[0].segments.len()
 }
 
+/// Two abutting clips: A 0..4s, B 4..10s (for transition tests).
+fn make_abutting_bundle() -> ProjectBundle {
+    let mut bundle = make_bundle();
+    let (_track, seg) = main_track(&mut bundle);
+    // Split the 10s clip at 4s: left keeps id, right is fresh.
+    apply(&mut bundle, Command::Split { seg, at_us: 4_000_000 }, Fps::F30).unwrap();
+    assert_eq!(segs(&bundle), 2);
+    bundle
+}
+
 #[test]
 fn split_10s_at_4s_yields_two_clips() {
     let mut bundle = make_bundle();
@@ -761,4 +771,111 @@ fn set_optical_flow_toggles_flag() {
     bundle.scenes[0].tracks[0].locked = true;
     let _ = track;
     assert!(apply(&mut bundle, Command::SetOpticalFlow { seg, optical_flow: true }, Fps::F30).is_err());
+}
+
+#[test]
+fn set_transition_validates_abutment_and_durations() {
+    use cutora_model::{TransitionKind, TransitionSpec};
+    let mut bundle = make_abutting_bundle();
+    let right = bundle.scenes[0].tracks[0].segments[1].id;
+    // Dissolve into B with an abutting A: ok.
+    apply(
+        &mut bundle,
+        Command::SetTransition {
+            seg: right,
+            transition: Some(TransitionSpec { kind: TransitionKind::Dissolve, duration_us: 1_000_000 }),
+        },
+        Fps::F30,
+    )
+    .unwrap();
+    let b = &bundle.scenes[0].tracks[0].segments[1];
+    assert_eq!(b.transition_in.unwrap().duration_us, 1_000_000);
+    // Exceeding own duration rejected, bundle untouched.
+    assert!(apply(
+        &mut bundle,
+        Command::SetTransition {
+            seg: right,
+            transition: Some(TransitionSpec { kind: TransitionKind::Dissolve, duration_us: 9_000_000 }),
+        },
+        Fps::F30
+    )
+    .is_err());
+    assert_eq!(bundle.scenes[0].tracks[0].segments[1].transition_in.unwrap().duration_us, 1_000_000);
+    // Zero duration rejected.
+    assert!(apply(
+        &mut bundle,
+        Command::SetTransition {
+            seg: right,
+            transition: Some(TransitionSpec { kind: TransitionKind::Dissolve, duration_us: 0 }),
+        },
+        Fps::F30
+    )
+    .is_err());
+    // Fades need no neighbour: first clip accepts fade, rejects dissolve.
+    let left = bundle.scenes[0].tracks[0].segments[0].id;
+    apply(
+        &mut bundle,
+        Command::SetTransition {
+            seg: left,
+            transition: Some(TransitionSpec { kind: TransitionKind::FadeBlack, duration_us: 500_000 }),
+        },
+        Fps::F30,
+    )
+    .unwrap();
+    assert!(apply(
+        &mut bundle,
+        Command::SetTransition {
+            seg: left,
+            transition: Some(TransitionSpec { kind: TransitionKind::WipeLeft, duration_us: 500_000 }),
+        },
+        Fps::F30
+    )
+    .is_err());
+    // Clearing always works.
+    apply(&mut bundle, Command::SetTransition { seg: right, transition: None }, Fps::F30).unwrap();
+    assert!(bundle.scenes[0].tracks[0].segments[1].transition_in.is_none());
+}
+
+#[test]
+fn trim_and_split_clamp_transitions() {
+    use cutora_model::{TransitionKind, TransitionSpec};
+    let mut bundle = make_abutting_bundle();
+    let right = bundle.scenes[0].tracks[0].segments[1].id;
+    apply(
+        &mut bundle,
+        Command::SetTransition {
+            seg: right,
+            transition: Some(TransitionSpec { kind: TransitionKind::Dissolve, duration_us: 1_000_000 }),
+        },
+        Fps::F30,
+    )
+    .unwrap();
+    // Head-trim 500ms into B (4s -> 4.5s): transition shrinks to 500ms.
+    apply(&mut bundle, Command::Trim { seg: right, edge: Edge::Head, to_us: 4_500_000 }, Fps::F30).unwrap();
+    assert_eq!(bundle.scenes[0].tracks[0].segments[1].transition_in.unwrap().duration_us, 500_000);
+    // Split B at 7s: left keeps clamped transition, right has none.
+    let right2 = bundle.scenes[0].tracks[0].segments[1].id;
+    apply(&mut bundle, Command::Split { seg: right2, at_us: 7_000_000 }, Fps::F30).unwrap();
+    assert_eq!(bundle.scenes[0].tracks[0].segments[1].transition_in.unwrap().duration_us, 500_000);
+    assert!(bundle.scenes[0].tracks[0].segments[2].transition_in.is_none());
+}
+
+#[test]
+fn move_breaking_abutment_rejects_and_restores() {
+    use cutora_model::{TransitionKind, TransitionSpec};
+    let mut bundle = make_abutting_bundle();
+    let right = bundle.scenes[0].tracks[0].segments[1].id;
+    apply(
+        &mut bundle,
+        Command::SetTransition {
+            seg: right,
+            transition: Some(TransitionSpec { kind: TransitionKind::WipeLeft, duration_us: 1_000_000 }),
+        },
+        Fps::F30,
+    )
+    .unwrap();
+    // Moving B away from A breaks abutment: rejected, bundle untouched.
+    let before = bundle.clone();
+    assert!(apply(&mut bundle, Command::Move { seg: right, to_us: 20_000_000, to_track: None }, Fps::F30).is_err());
+    assert_eq!(bundle, before);
 }

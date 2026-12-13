@@ -72,6 +72,8 @@ pub fn all_tools() -> Vec<ToolDef> {
         tool("element_set_text", "Set/clear text content on a text clip", serde_json::json!({"clip": id_prop(), "text": {"type": "string"}, "size_px": {"type": "number"}}), &["clip"], true),
         tool("mask_add", "Add a shape mask (circle|rect|linear|mirror|heart|star) with feather", serde_json::json!({"clip": id_prop(), "shape": {"type": "string"}, "feather": {"type": "number"}, "invert": {"type": "boolean"}}), &["clip"], true),
         tool("mask_clear", "Remove all masks from a clip", serde_json::json!({"clip": id_prop()}), &["clip"], true),
+        tool("transition_set", "Set a head transition (dissolve|wipe-*|fade-black|fade-white) blending from the abutting left clip", serde_json::json!({"clip": id_prop(), "kind": {"type": "string"}, "duration_us": {"type": "integer", "description": "Transition length in us (or duration like 0.5s)"}}), &["clip", "kind"], true),
+        tool("transition_clear", "Clear a clip's head transition (hard cut)", serde_json::json!({"clip": id_prop()}), &["clip"], true),
         tool("track_set", "Set lane flags (mute/hide/lock/rename)", serde_json::json!({"id": {"type": "string"}, "muted": {"type": "boolean"}, "hidden": {"type": "boolean"}, "locked": {"type": "boolean"}, "name": {"type": "string"}}), &["id"], true),
         tool("media_remove", "Remove an asset from the store-room pool", serde_json::json!({"id": {"type": "string"}}), &["id"], true),
         tool("captions_import", "Import SRT captions onto a text lane (creates clips per cue)", serde_json::json!({"track": {"type": "string"}, "srt": {"type": "string"}}), &["track", "srt"], true),

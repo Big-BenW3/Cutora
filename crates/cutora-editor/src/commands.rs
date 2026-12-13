@@ -208,6 +208,15 @@ pub enum Command {
         /// Clip.
         seg: SegmentId,
     },
+    /// Set a head transition (None clears to a hard cut).
+    /// Dissolve/wipe kinds need an abutting left neighbour on the same lane
+    /// (validates here); fades need none.
+    SetTransition {
+        /// Clip.
+        seg: SegmentId,
+        /// Transition (None = hard cut).
+        transition: Option<cutora_model::TransitionSpec>,
+    },
     /// Set text content (None clears to no text).
     SetText {
         /// Clip.

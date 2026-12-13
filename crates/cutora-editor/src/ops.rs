@@ -32,6 +32,58 @@ fn find_seg_mut(
     None
 }
 
+/// Validate a head transition at `(si, ti, ci)` (durations + abutment).
+/// Fades never need a neighbour; dissolve/wipe kinds need an abutting,
+/// visible left neighbour on the same lane.
+fn check_transition(
+    bundle: &ProjectBundle,
+    si: usize,
+    ti: usize,
+    ci: usize,
+) -> Result<(), EditorError> {
+    let track = &bundle.scenes[si].tracks[ti];
+    let s = &track.segments[ci];
+    let Some(tr) = s.transition_in.as_ref() else {
+        return Ok(());
+    };
+    if tr.duration_us <= 0 {
+        return Err(EditorError::Invalid(
+            "transition duration must be > 0 (fix: pass a positive duration_us)".to_owned(),
+        ));
+    }
+    if tr.duration_us > s.target.duration {
+        return Err(EditorError::Invalid(format!(
+            "transition {}us exceeds clip duration {}us (fix: shorten the transition or lengthen the clip)",
+            tr.duration_us, s.target.duration
+        )));
+    }
+    use cutora_model::TransitionKind;
+    let needs_neighbour = !matches!(
+        tr.kind,
+        TransitionKind::FadeBlack | TransitionKind::FadeWhite
+    );
+    if needs_neighbour {
+        let abuts = ci > 0 && {
+            let prev = &track.segments[ci - 1];
+            prev.visible && prev.target.end() == s.target.start && prev.target.duration > 0
+        };
+        if !abuts {
+            return Err(EditorError::Invalid(format!(
+                "transition {:?} needs an abutting left neighbour (fix: butt a clip against this clip's head, or use fade_black/fade_white)",
+                tr.kind
+            )));
+        }
+        let prev = &track.segments[ci - 1];
+        if tr.duration_us > prev.target.duration {
+            return Err(EditorError::Invalid(format!(
+                "transition {}us exceeds neighbour duration {}us (fix: shorten the transition)",
+                tr.duration_us, prev.target.duration
+            )));
+        }
+    }
+    Ok(())
+}
+
 /// Apply one command (batch recurses, single undo step handled by manager).
 pub fn apply(bundle: &mut ProjectBundle, cmd: Command, fps: Fps) -> Result<(), EditorError> {
     match cmd {
@@ -63,6 +115,13 @@ pub fn apply(bundle: &mut ProjectBundle, cmd: Command, fps: Fps) -> Result<(), E
                     }
                     s.target.start = to_us;
                     s.target.duration = new_dur;
+                    // The head transition zone shrinks with the head.
+                    if let Some(tr) = s.transition_in.as_mut() {
+                        tr.duration_us -= delta;
+                        if tr.duration_us <= 0 {
+                            s.transition_in = None;
+                        }
+                    }
                     // Source mapping is speed-scaled; reverse trims the other end.
                     if let Some(src) = s.source.as_mut() {
                         let src_delta = (delta as f64 * speed as f64).round() as i64;
@@ -86,6 +145,10 @@ pub fn apply(bundle: &mut ProjectBundle, cmd: Command, fps: Fps) -> Result<(), E
                     }
                     let delta = new_dur - s.target.duration;
                     s.target.duration = new_dur;
+                    // The head transition must still fit inside the clip.
+                    if let Some(tr) = s.transition_in.as_mut() {
+                        tr.duration_us = tr.duration_us.min(new_dur);
+                    }
                     if let Some(src) = s.source.as_mut() {
                         let src_delta = (delta as f64 * speed as f64).round() as i64;
                         if s.reverse {
@@ -124,10 +187,16 @@ pub fn apply(bundle: &mut ProjectBundle, cmd: Command, fps: Fps) -> Result<(), E
             let right_src_dur = (right_dur as f64 * speed as f64).round() as i64;
             let mut left = orig.clone();
             left.target.duration = left_dur;
+            // The head transition stays with the left piece, clamped to it.
+            if let Some(tr) = left.transition_in.as_mut() {
+                tr.duration_us = tr.duration_us.min(left_dur);
+            }
             let mut right = orig;
             right.id = SegmentId::new();
             right.target.start = at_us;
             right.target.duration = right_dur;
+            // The right piece starts fresh: no inherited head transition.
+            right.transition_in = None;
             match (left.source.as_mut(), right.source.as_mut()) {
                 (Some(lsrc), Some(rsrc)) => {
                     if was_reverse {
@@ -169,6 +238,12 @@ pub fn apply(bundle: &mut ProjectBundle, cmd: Command, fps: Fps) -> Result<(), E
         Command::Move { seg, to_us, to_track } => {
             let to_us = cutora_time::MediaTime(to_us).round_to_frame(fps).0;
             let loc = find_seg_mut(bundle, seg).ok_or(EditorError::SegmentNotFound(seg))?;
+            // Snapshot when a transition rides along: a move that breaks its
+            // abutment is rejected and the bundle is restored untouched.
+            let backup = bundle.scenes[loc.0].tracks[loc.1].segments[loc.2]
+                .transition_in
+                .is_some()
+                .then(|| bundle.clone());
             if let Some(dst) = to_track {
                 // Cross-track move.
                 let moving = bundle.scenes[loc.0].tracks[loc.1].segments[loc.2].clone();
@@ -184,7 +259,6 @@ pub fn apply(bundle: &mut ProjectBundle, cmd: Command, fps: Fps) -> Result<(), E
                 bundle.scenes[dst_loc.0].tracks[dst_loc.1]
                     .segments
                     .sort_by_key(|s| s.target.start);
-                Ok(())
             } else {
                 let dur = bundle.scenes[loc.0].tracks[loc.1].segments[loc.2].target.duration;
                 let track_id = bundle.scenes[loc.0].tracks[loc.1].id;
@@ -193,8 +267,18 @@ pub fn apply(bundle: &mut ProjectBundle, cmd: Command, fps: Fps) -> Result<(), E
                 }
                 bundle.scenes[loc.0].tracks[loc.1].segments[loc.2].target.start = to_us;
                 bundle.scenes[loc.0].tracks[loc.1].segments.sort_by_key(|s| s.target.start);
-                Ok(())
             }
+            // Re-validate a riding transition at its new spot.
+            if backup.is_some() {
+                let loc2 = find_seg_mut(bundle, seg).ok_or(EditorError::SegmentNotFound(seg))?;
+                if let Err(e) = check_transition(bundle, loc2.0, loc2.1, loc2.2) {
+                    if let Some(b) = backup {
+                        *bundle = b;
+                    }
+                    return Err(e);
+                }
+            }
+            Ok(())
         }
         Command::Add { track, seg } => {
             let loc = find_track_mut(bundle, track).ok_or(EditorError::TrackNotFound(track))?;
@@ -214,10 +298,26 @@ pub fn apply(bundle: &mut ProjectBundle, cmd: Command, fps: Fps) -> Result<(), E
             }
             let mut seg = seg;
             seg.target = quantised;
+            let seg_id = seg.id;
+            let needs_check = seg.transition_in.is_some();
             bundle.scenes[loc.0].tracks[loc.1].segments.push(seg);
             bundle.scenes[loc.0].tracks[loc.1]
                 .segments
                 .sort_by_key(|s| s.target.start);
+            // A pasted clip may carry a transition: validate abutment at the
+            // insert point, removing the clip again on failure (no partials).
+            if needs_check {
+                let ci = bundle.scenes[loc.0].tracks[loc.1]
+                    .segments
+                    .iter()
+                    .position(|s| s.id == seg_id);
+                if let Some(ci) = ci {
+                    if let Err(e) = check_transition(bundle, loc.0, loc.1, ci) {
+                        bundle.scenes[loc.0].tracks[loc.1].segments.remove(ci);
+                        return Err(e);
+                    }
+                }
+            }
             Ok(())
         }
         Command::Delete { seg, ripple: rp } => {
@@ -561,6 +661,22 @@ pub fn apply(bundle: &mut ProjectBundle, cmd: Command, fps: Fps) -> Result<(), E
         Command::MaskClear { seg } => {
             let loc = find_seg_mut(bundle, seg).ok_or(EditorError::SegmentNotFound(seg))?;
             bundle.scenes[loc.0].tracks[loc.1].segments[loc.2].masks.clear();
+            Ok(())
+        }
+        Command::SetTransition { seg, transition } => {
+            let loc = find_seg_mut(bundle, seg).ok_or(EditorError::SegmentNotFound(seg))?;
+            if loc.4 {
+                let track_id = bundle.scenes[loc.0].tracks[loc.1].id;
+                return Err(EditorError::TrackLocked(track_id));
+            }
+            // Swap in, validate, swap back on failure: a rejected transition
+            // must leave the bundle untouched (no partial mutation).
+            let old = bundle.scenes[loc.0].tracks[loc.1].segments[loc.2].transition_in.clone();
+            bundle.scenes[loc.0].tracks[loc.1].segments[loc.2].transition_in = transition;
+            if let Err(e) = check_transition(bundle, loc.0, loc.1, loc.2) {
+                bundle.scenes[loc.0].tracks[loc.1].segments[loc.2].transition_in = old;
+                return Err(e);
+            }
             Ok(())
         }
         Command::SetText { seg, text } => {

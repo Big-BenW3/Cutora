@@ -28,8 +28,7 @@ pub fn validate_bundle(bundle: &cutora_model::ProjectBundle) -> Result<(), Valid
             for seg in &track.segments {
                 if seg.target.duration < 0 {
                     return Err(ValidationError(format!("negative duration {}", seg.id)));
-                }
-                if !seg.material_id.is_empty() && !mats.contains(seg.material_id.as_str()) {
+                }                if !seg.material_id.is_empty() && !mats.contains(seg.material_id.as_str()) {
                     return Err(ValidationError(format!(
                         "missing material {} for segment {}",
                         seg.material_id, seg.id
@@ -101,6 +100,41 @@ pub fn validate_bundle(bundle: &cutora_model::ProjectBundle) -> Result<(), Valid
                             "bad mask feather {} on segment {} (want 0..1)",
                             m.feather, seg.id
                         )));
+                    }
+                }
+                if let Some(tr) = seg.transition_in.as_ref() {
+                    if tr.duration_us <= 0 {
+                        return Err(ValidationError(format!(
+                            "bad transition duration {} on segment {} (want > 0)",
+                            tr.duration_us, seg.id
+                        )));
+                    }
+                    if tr.duration_us > seg.target.duration {
+                        return Err(ValidationError(format!(
+                            "transition {}us exceeds clip duration {}us on segment {}",
+                            tr.duration_us, seg.target.duration, seg.id
+                        )));
+                    }
+                    use cutora_model::TransitionKind;
+                    if !matches!(tr.kind, TransitionKind::FadeBlack | TransitionKind::FadeWhite) {
+                        let neighbour = track.segments.iter().find(|n| {
+                            n.visible && n.target.end() == seg.target.start && n.target.duration > 0
+                        });
+                        match neighbour {
+                            None => {
+                                return Err(ValidationError(format!(
+                                    "transition {:?} on segment {} needs an abutting left neighbour",
+                                    tr.kind, seg.id
+                                )));
+                            }
+                            Some(n) if tr.duration_us > n.target.duration => {
+                                return Err(ValidationError(format!(
+                                    "transition {}us exceeds neighbour duration {}us on segment {}",
+                                    tr.duration_us, n.target.duration, seg.id
+                                )));
+                            }
+                            _ => {}
+                        }
                     }
                 }
             }

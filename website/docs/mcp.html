@@ -90,6 +90,7 @@
     <tr><td><code>element_set_transform / _speed / _reverse / _volume / _fade / _visible</code></td><td><code>{clip, …}</code></td><td>Static clip properties (speed 0.25–4, volume 0–4)</td></tr>
     <tr><td><code>element_set_text</code></td><td><code>{clip, text?, size_px?}</code></td><td>Empty text clears; rendered with the bitmap title engine</td></tr>
     <tr><td><code>mask_add / mask_clear</code></td><td><code>{clip, shape, feather?, invert?}</code></td><td>circle|rect|linear|mirror|heart|star with feather</td></tr>
+    <tr><td><code>transition_set / transition_clear</code></td><td><code>{clip, kind, duration_us}</code> / <code>{clip}</code></td><td>dissolve, wipe (4 directions), fade-black/white; validated against abutting neighbour</td></tr>
     <tr><td><code>captions_import</code></td><td><code>{track, srt}</code></td><td>SRT text → one clip per cue (overlap rejected, never shifted)</td></tr>
     <tr><td><code>media_remove</code></td><td><code>{id}</code></td><td>Removes the pool entry (dangling refs reported by validate)</td></tr>
     <tr><td><code>keyframe_set / keyframe_clear</code></td><td><code>{clip, property, at, value}</code></td><td>Timeline time; converted to clip-local on write</td></tr>

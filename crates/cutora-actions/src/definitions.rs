@@ -134,6 +134,18 @@ pub fn action_list() -> Vec<ActionDef> {
             shortcuts: vec![],
         },
         ActionDef {
+            name: "transition-set".to_owned(),
+            desc: "Set a head transition (dissolve/wipe/fade)".to_owned(),
+            category: "effects".to_owned(),
+            shortcuts: vec![],
+        },
+        ActionDef {
+            name: "transition-clear".to_owned(),
+            desc: "Clear a head transition".to_owned(),
+            category: "effects".to_owned(),
+            shortcuts: vec![],
+        },
+        ActionDef {
             name: "keyframe-set".to_owned(),
             desc: "Set one keyframe point".to_owned(),
             category: "animation".to_owned(),
