@@ -40,6 +40,7 @@ fn node(frame: Frame, render_index: i64, alpha: f32) -> DrawNode {
         frame,
         transform: Transform::default(),
         alpha,
+        mask_alpha: None,
         render_index,
     }
 }
