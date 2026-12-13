@@ -1,0 +1,21 @@
+[package]
+name = "cutora-editor"
+version = "0.1.0"
+edition = "2024"
+
+[lints]
+workspace = true
+
+[dependencies]
+serde = { workspace = true }
+thiserror = { workspace = true }
+uuid = { workspace = true }
+tokio = { workspace = true }
+tracing = { workspace = true }
+cutora-time = { workspace = true }
+cutora-model = { workspace = true }
+cutora-persist = { workspace = true }
+
+[dev-dependencies]
+cutora-compositor = { workspace = true }
+tempfile = { workspace = true }
