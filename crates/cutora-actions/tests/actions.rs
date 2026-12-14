@@ -145,6 +145,7 @@ fn action_command_maps_all_catalogue_names() {
         ("set-fade", serde_json::json!({"id": seg})),
         ("set-visible", serde_json::json!({"id": seg, "visible": false})),
         ("set-text", serde_json::json!({"id": seg, "text": "hi"})),
+        ("set-text", serde_json::json!({"id": seg, "text": "hi", "template": "fade"})),
         ("effect-set", serde_json::json!({"id": seg, "effect_type": "grade"})),
         ("effect-detach", serde_json::json!({"id": seg, "effect_id": "effect:grade"})),
         ("mask-add", serde_json::json!({"id": seg})),

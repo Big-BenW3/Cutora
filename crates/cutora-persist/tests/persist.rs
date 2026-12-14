@@ -320,6 +320,23 @@ fn validate_checks_multicam() {
 }
 
 #[test]
+fn validate_checks_text_template() {
+    let mut bundle = make_bundle();
+    bundle.scenes[0].tracks[0].segments[0].text = Some(cutora_model::TextContent {
+        text: "Hi".into(),
+        template: "bounce".into(),
+        ..Default::default()
+    });
+    validate_bundle(&bundle).unwrap();
+    bundle.scenes[0].tracks[0].segments[0].text = Some(cutora_model::TextContent {
+        text: "Hi".into(),
+        template: "swirl".into(),
+        ..Default::default()
+    });
+    assert!(format!("{:?}", validate_bundle(&bundle).unwrap_err()).contains("unknown text template"));
+}
+
+#[test]
 fn legacy_import_maps_tracks() {
     // Build a minimal timeline draft_content.json.
     let draft = serde_json::json!({

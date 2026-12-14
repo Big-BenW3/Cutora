@@ -9,8 +9,12 @@ pub enum MaterialKind {
     /// Video file.
     #[default]
     Video,
-    /// Audio file.
+    /// Audio file (dialogue, voice, general).
     Audio,
+    /// Background music bed.
+    Music,
+    /// Sound effect one-shot.
+    Sfx,
     /// Image file.
     Image,
     /// Text / caption.

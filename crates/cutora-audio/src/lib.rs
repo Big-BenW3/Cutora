@@ -3,11 +3,13 @@
 
 mod fades;
 mod loudness;
+mod enhance;
 mod retime;
 mod timeline;
 
 pub use fades::{FadeCurve, apply_fades, fade_gain};
 pub use loudness::{loudness_lufs, normalize_to_lufs};
+pub use enhance::{denoise_args, denoise_filter, extract_args, find_tts, tts_args, vocal_isolate, voice_args, voice_filter, IsolateMode};
 pub use retime::{retime_target_duration, RetimeRate, PitchKeep, pitch_keep};
 pub use timeline::{AudioProvider, mix_timeline_stereo, speed_filter, sync_offset_samples};
 

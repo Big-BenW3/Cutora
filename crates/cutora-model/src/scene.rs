@@ -220,6 +220,10 @@ pub struct TextContent {
     /// `left` | `center` | `right`.
     #[serde(default = "default_center")]
     pub align: String,
+    /// Entrance template: `` (static) | `pop` | `fade` | `slide-up` |
+    /// `slide-left` | `bounce` | `typewriter`. Validated at dispatch.
+    #[serde(default)]
+    pub template: String,
 }
 
 fn default_text_size() -> f32 {
@@ -243,6 +247,7 @@ impl Default for TextContent {
             color: default_white(),
             background: [0.0, 0.0, 0.0, 0.0],
             align: default_center(),
+            template: String::new(),
         }
     }
 }

@@ -105,7 +105,7 @@ pub fn action_list() -> Vec<ActionDef> {
         },
         ActionDef {
             name: "set-text".to_owned(),
-            desc: "Set/clear text content".to_owned(),
+            desc: "Set/clear text content (template: static|pop|fade|slide-up|slide-left|bounce|typewriter)".to_owned(),
             category: "inspector".to_owned(),
             shortcuts: vec![],
         },

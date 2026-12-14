@@ -680,6 +680,24 @@ pub fn apply(bundle: &mut ProjectBundle, cmd: Command, fps: Fps) -> Result<(), E
             Ok(())
         }
         Command::SetText { seg, text } => {
+            if let Some(t) = &text {
+                if !cutora_textgfx::is_known_template(&t.template) {
+                    return Err(EditorError::Invalid(format!(
+                        "unknown text template {:?} (fix: use {} )",
+                        t.template,
+                        cutora_textgfx::list_templates()
+                            .iter()
+                            .map(|(id, _)| if id.is_empty() { "static" } else { id })
+                            .collect::<Vec<_>>()
+                            .join("|")
+                    )));
+                }
+                if t.size_px <= 0.0 || !t.size_px.is_finite() {
+                    return Err(EditorError::Invalid(
+                        "text size_px must be > 0 (fix: pass --size 64)".to_owned(),
+                    ));
+                }
+            }
             let loc = find_seg_mut(bundle, seg).ok_or(EditorError::SegmentNotFound(seg))?;
             bundle.scenes[loc.0].tracks[loc.1].segments[loc.2].text = text;
             Ok(())

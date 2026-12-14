@@ -5,8 +5,12 @@ use cutora_time::MediaTime;
 use serde::{Deserialize, Serialize};
 
 mod raster;
+mod templates;
+mod whisper;
 
 pub use raster::{active_word_at, render_text_rgb};
+pub use templates::{alpha_and_rise, entrance_progress, is_known_template, list_templates, slide_left_offset, typewriter_reveal, ENTRANCE_US};
+pub use whisper::{find_whisper, parse_whisper_json, whisper_args, WhisperWord};
 
 /// One caption word with ms-relative timing (SRT subtitle format).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

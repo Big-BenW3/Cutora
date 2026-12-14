@@ -1013,3 +1013,41 @@ fn multicam_set_offset_updates_angle() {
     )
     .is_err());
 }
+
+#[test]
+fn set_text_validates_template() {
+    use cutora_model::TextContent;
+    let mut bundle = make_bundle();
+    let (_track, seg) = main_track(&mut bundle);
+    apply(
+        &mut bundle,
+        Command::SetText {
+            seg,
+            text: Some(TextContent {
+                text: "Hi".into(),
+                template: "pop".into(),
+                ..Default::default()
+            }),
+        },
+        Fps::F30,
+    )
+    .unwrap();
+    assert_eq!(seg_at(&bundle).text.as_ref().unwrap().template, "pop");
+    let before = bundle.clone();
+    assert!(apply(
+        &mut bundle,
+        Command::SetText {
+            seg,
+            text: Some(TextContent {
+                text: "Hi".into(),
+                template: "swirl".into(),
+                ..Default::default()
+            }),
+        },
+        Fps::F30
+    )
+    .is_err());
+    assert_eq!(bundle, before);
+    apply(&mut bundle, Command::SetText { seg, text: None }, Fps::F30).unwrap();
+    assert!(seg_at(&bundle).text.is_none());
+}

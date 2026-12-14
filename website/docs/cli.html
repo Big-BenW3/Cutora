@@ -50,7 +50,7 @@
     <tr><td><code>new</code></td><td>Create a fresh job folder (4 JSON files + <code>assets/</code> + <code>.bak/</code>)</td><td><code>cutora new "Ep 01" --shape 9:16 --fps 30</code></td></tr>
     <tr><td><code>open</code></td><td>Summary: id, lanes, clip count, duration</td><td><code>cutora open [--dir ./ep01]</code></td></tr>
     <tr><td><code>list</code></td><td>Lanes + clips with ids and microsecond ranges</td><td><code>cutora list --json</code></td></tr>
-    <tr><td><code>import</code></td><td>Copy media into <code>assets/</code>, register it (prints <code>mediaId</code>)</td><td><code>cutora import ./a.mp4</code></td></tr>
+    <tr><td><code>import</code></td><td>Copy media into <code>assets/</code>, register it (prints <code>mediaId</code>). <code>--kind</code> overrides: video|audio|music|sfx|image|text</td><td><code>cutora import ./a.mp4 --kind music</code></td></tr>
     <tr><td><code>trim</code></td><td>Move head (<code>--start</code>) and/or tail (<code>--end</code>) to absolute times</td><td><code>cutora trim &lt;id&gt; --start 6.5s --end 9.5s</code></td></tr>
     <tr><td><code>split</code></td><td>Split a clip at an absolute time (out-animations rebased)</td><td><code>cutora split &lt;id&gt; --at 7s</code></td></tr>
     <tr><td><code>move</code></td><td>Move a clip (optionally to another lane)</td><td><code>cutora move &lt;id&gt; --to 12s --track &lt;lane&gt;</code></td></tr>
@@ -64,9 +64,11 @@
     <tr><td><code>transition-add / transition-clear</code></td><td>Set/clear a head transition (dissolve, wipe-left/right/up/down, fade-black/white) blending from the abutting left clip</td><td><code>cutora transition-add --clip &lt;id&gt; --kind dissolve --duration 0.5s</code></td></tr>
     <tr><td><code>effect-attach / effect-set / effect-detach</code></td><td>Attach, tune (validated params), or detach chroma-key, background-blur/remove, grade, gaussian-blur, bloom</td><td><code>cutora effect-set --clip &lt;id&gt; --effect chroma-key --params '{"similarity": 0.4}'</code></td></tr>
     <tr><td><code>transform / speed / reverse / volume / fade / visible</code></td><td>Static clip properties (speed 0.25–4, volume 0–4, fades in µs)</td><td><code>cutora speed --clip &lt;id&gt; --speed 1.5</code></td></tr>
-    <tr><td><code>text</code></td><td>Set/clear title text (empty clears)</td><td><code>cutora text --clip &lt;id&gt; --text "Hello" --size 64</code></td></tr>
+    <tr><td><code>text / text-templates</code></td><td>Set/clear title text with animated template (static|pop|fade|slide-up|slide-left|bounce|typewriter); list templates</td><td><code>cutora text --clip &lt;id&gt; --text "Hello" --template pop</code></td></tr>
     <tr><td><code>mask-add / mask-clear</code></td><td>Add a shape mask (circle|rect|linear|mirror|heart|star) with feather, or clear all</td><td><code>cutora mask-add --clip &lt;id&gt; --shape circle --feather 0.3</code></td></tr>
-    <tr><td><code>captions-import</code></td><td>Import SRT cues onto a lane (one clip per cue)</td><td><code>cutora captions-import --track &lt;lane&gt; ./subs.srt</code></td></tr>
+    <tr><td><code>captions-import / captions-generate</code></td><td>Import SRT cues, or transcribe audio via whisper into word-timed clips</td><td><code>cutora captions-generate --material &lt;mediaId&gt; --track &lt;lane&gt;</code></td></tr>
+    <tr><td><code>audio-extract / audio-enhance / voice-change / vocal-isolate</code></td><td>Extract audio from video; denoise (afftdn); pitch/speed shift; center-DSP vocal/instrumental split</td><td><code>cutora vocal-isolate --material &lt;mediaId&gt; --mode vocals</code></td></tr>
+    <tr><td><code>tts</code></td><td>Synthesize speech via espeak-ng/piper into <code>assets/audio/</code></td><td><code>cutora tts --text "Hello" --voice en</code></td></tr>
     <tr><td><code>media-remove</code></td><td>Remove an asset from the store-room pool</td><td><code>cutora media-remove &lt;mediaId&gt;</code></td></tr>
     <tr><td><code>undo / redo</code></td><td>Pop the shared undo stack</td><td><code>cutora undo</code></td></tr>
     <tr><td><code>preview</code></td><td>Composite one frame to PNG (real decode when ffmpeg is present)</td><td><code>cutora preview --at 5s --width 540 --out f.png</code></td></tr>

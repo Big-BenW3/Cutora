@@ -18,6 +18,7 @@ workspace = true
 cutora-time = { workspace = true }
 cutora-model = { workspace = true }
 cutora-params = { workspace = true }
+cutora-textgfx = { workspace = true }
 cutora-editor = { workspace = true }
 cutora-actions = { workspace = true }
 cutora-persist = { workspace = true }

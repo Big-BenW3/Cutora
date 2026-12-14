@@ -227,7 +227,8 @@ impl McpSession {
             "element_set_volume" => format!("volume {} to {}", seg_label("clip"), t("volume")),
             "element_set_fade" => format!("fade {}", seg_label("clip")),
             "element_set_visible" => format!("visible {} to {}", seg_label("clip"), t("visible")),
-            "element_set_text" => format!("text {}", seg_label("clip")),
+            "element_set_text" => format!("text {} template={}", seg_label("clip"), t("template")),
+            "text_template_list" => "list text templates".to_owned(),
             "mask_add" => format!("mask {} shape={}", seg_label("clip"), t("shape")),
             "mask_clear" => format!("clear masks {}", seg_label("clip")),
             "transition_set" => format!("transition {} {} on {}", t("kind"), t("duration_us"), seg_label("clip")),
@@ -241,6 +242,12 @@ impl McpSession {
             "track_set" => format!("set lane {}", t("id")),
             "media_remove" => format!("remove media {}", t("id")),
             "captions_import" => format!("import captions to lane {}", t("track")),
+            "captions_generate" => format!("transcribe {} to lane {}", t("material"), t("track")),
+            "audio_extract" => format!("extract audio from {}", t("material")),
+            "audio_enhance" => format!("denoise {} strength={}", t("material"), t("strength")),
+            "tts" => format!("speak {} chars to {}", t("text").len(), t("out_name")),
+            "voice_change" => format!("voice shift {} pitch={} rate={}", t("material"), t("pitch_semi"), t("rate")),
+            "vocal_isolate" => format!("isolate {} mode={}", t("material"), t("mode")),
             "keyframe_set" => format!("keyframe {}.{} at {} = {}", seg_label("clip"), t("property"), t("at"), t("value")),
             "keyframe_clear" => format!("clear {}.{} keyframes", seg_label("clip"), t("property")),
             "media_import" => format!("import {} into assets/", t("path")),
@@ -280,6 +287,7 @@ impl McpSession {
             })),
             "keyframe_list" => self.keyframe_list(&args),
             "export_status" => self.export_status(&args),
+            "text_template_list" => Ok(serde_json::json!({"templates": cutora_textgfx::list_templates().iter().map(|(id, desc)| serde_json::json!({"id": id, "description": desc})).collect::<Vec<_>>()})),
             "doctor" => Ok(self.doctor()),
             "preview_render_frame" => self.preview_render_frame(&args),
             "checkpoint_create" => {
@@ -619,16 +627,38 @@ impl McpSession {
             }
             "element_set_text" => {
                 let clip = Self::parse_seg(&Self::get_str(&args, "clip")?)?;
+                let template = args.get("template").and_then(|v| v.as_str()).unwrap_or("").to_owned();
+                if !template.is_empty() && !cutora_textgfx::is_known_template(&template) {
+                    return Err(McpError::InvalidParams {
+                        method: "tools/call".into(),
+                        message: format!("unknown text template {template:?}"),
+                        fix: "use static|pop|fade|slide-up|slide-left|bounce|typewriter".into(),
+                    });
+                }
                 let text = match args.get("text").and_then(|v| v.as_str()) {
-                    None | Some("") => None,
+                    None | Some("") if template.is_empty() => None,
+                    None | Some("") => Some(cutora_model::TextContent {
+                        text: String::new(),
+                        size_px: args.get("size_px").and_then(|v| v.as_f64()).unwrap_or(64.0) as f32,
+                        template,
+                        ..Default::default()
+                    }),
                     Some(t) => Some(cutora_model::TextContent {
                         text: t.to_owned(),
                         size_px: args.get("size_px").and_then(|v| v.as_f64()).unwrap_or(64.0) as f32,
+                        template,
                         ..Default::default()
                     }),
                 };
                 let undo_id = dispatch(&mut self.editor, Command::SetText { seg: clip, text })?;
                 Ok(serde_json::json!({"undo_id": undo_id}))
+            }
+            "text_template_list" => {
+                let list: Vec<_> = cutora_textgfx::list_templates()
+                    .iter()
+                    .map(|(id, desc)| serde_json::json!({"id": id, "description": desc}))
+                    .collect();
+                Ok(serde_json::json!({"templates": list}))
             }
             "mask_add" => {
                 let clip = Self::parse_seg(&Self::get_str(&args, "clip")?)?;
@@ -871,6 +901,398 @@ impl McpSession {
                 }
                 let undo_id = dispatch(&mut self.editor, Command::Batch(cmds))?;
                 Ok(serde_json::json!({"undo_id": undo_id}))
+            }
+            "captions_generate" => {
+                let material_id = Self::get_str(&args, "material")?;
+                let track = Self::parse_track(&Self::get_str(&args, "track")?)?;
+                let model = args.get("model").and_then(|v| v.as_str()).unwrap_or("base.en").to_owned();
+                let bundle = self.editor.bundle().clone();
+                let mat = bundle.materials.iter().find(|m| m.id == material_id).ok_or_else(|| {
+                    McpError::InvalidParams {
+                        method: "tools/call".into(),
+                        message: format!("unknown material {material_id:?}"),
+                        fix: "call media_list for valid ids".into(),
+                    }
+                })?;
+                let src = self.dir.join(&mat.path);
+                if !src.exists() {
+                    return Err(McpError::InvalidParams {
+                        method: "tools/call".into(),
+                        message: format!("media file missing: {}", src.display()),
+                        fix: "re-import the file".into(),
+                    });
+                }
+                let whisper = cutora_textgfx::find_whisper().ok_or_else(|| McpError::ToolFailed {
+                    tool: "captions_generate".into(),
+                    message: "whisper not found".into(),
+                    fix: "install whisper.cpp and put it on PATH, or use captions_import".into(),
+                })?;
+                let bins = cutora_media::FfmpegBins::resolve().map_err(|e| McpError::ToolFailed {
+                    tool: "captions_generate".into(),
+                    message: format!("ffmpeg missing: {e}"),
+                    fix: "install ffmpeg".into(),
+                })?;
+                let workdir = self.dir.join(format!(".whisper-{}-{}.tmp", std::process::id(), self.next_job));
+                std::fs::create_dir_all(&workdir).map_err(|e| McpError::ToolFailed {
+                    tool: "captions_generate".into(),
+                    message: format!("cannot create temp dir: {e}"),
+                    fix: "check the job folder is writable".into(),
+                })?;
+                let wav = workdir.join("speech.wav");
+                let st = std::process::Command::new(&bins.ffmpeg)
+                    .args(["-y", "-i"]).arg(&src)
+                    .args(["-ac", "1", "-ar", "16000", "-c:a", "pcm_s16le"]).arg(&wav)
+                    .stdin(std::process::Stdio::null())
+                    .stdout(std::process::Stdio::null())
+                    .stderr(std::process::Stdio::piped())
+                    .output().map_err(|e| McpError::ToolFailed {
+                        tool: "captions_generate".into(),
+                        message: format!("ffmpeg failed: {e}"),
+                        fix: "check ffmpeg runs".into(),
+                    })?;
+                if !st.status.success() {
+                    let _ = std::fs::remove_dir_all(&workdir);
+                    return Err(McpError::ToolFailed {
+                        tool: "captions_generate".into(),
+                        message: "speech extraction failed".into(),
+                        fix: "check the file has audio".into(),
+                    });
+                }
+                let prefix = workdir.join("out");
+                let mut wargs = cutora_textgfx::whisper_args(
+                    whisper.to_str().unwrap_or("whisper"), &model, &wav, &prefix,
+                );
+                let prog = wargs.remove(0);
+                let st = std::process::Command::new(&prog)
+                    .args(&wargs)
+                    .stdin(std::process::Stdio::null())
+                    .stdout(std::process::Stdio::null())
+                    .stderr(std::process::Stdio::piped())
+                    .output().map_err(|e| McpError::ToolFailed {
+                        tool: "captions_generate".into(),
+                        message: format!("whisper failed: {e}"),
+                        fix: "check the model file".into(),
+                    })?;
+                let json_path = prefix.with_extension("json");
+                let words = if st.status.success() {
+                    let text = std::fs::read_to_string(&json_path).map_err(|e| McpError::ToolFailed {
+                        tool: "captions_generate".into(),
+                        message: format!("whisper output missing: {e}"),
+                        fix: "check the model path".into(),
+                    })?;
+                    cutora_textgfx::parse_whisper_json(&text).map_err(|e| McpError::ToolFailed {
+                        tool: "captions_generate".into(),
+                        message: e,
+                        fix: "check the audio has speech".into(),
+                    })?
+                } else {
+                    let _ = std::fs::remove_dir_all(&workdir);
+                    return Err(McpError::ToolFailed {
+                        tool: "captions_generate".into(),
+                        message: "whisper transcription failed".into(),
+                        fix: "check the model file and audio".into(),
+                    });
+                };
+                let _ = std::fs::remove_dir_all(&workdir);
+                let cmds: Vec<_> = words.into_iter().map(|w| {
+                    Command::Add {
+                        track,
+                        seg: cutora_model::scene::Segment {
+                            target: cutora_model::scene::TimeRange {
+                                start: w.start_ms * 1000,
+                                duration: ((w.end_ms - w.start_ms) * 1000).max(100_000),
+                            },
+                            material_id: String::new(),
+                            text: Some(cutora_model::TextContent { text: w.text, ..Default::default() }),
+                            ..Default::default()
+                        },
+                    }
+                }).collect();
+                let undo_id = dispatch(&mut self.editor, Command::Batch(cmds))?;
+                Ok(serde_json::json!({"undo_id": undo_id}))
+            }
+            "audio_extract" => {
+                let material_id = Self::get_str(&args, "material")?;
+                let out_name = args.get("out_name").and_then(|v| v.as_str()).unwrap_or("extracted.wav").to_owned();
+                let bundle = self.editor.bundle().clone();
+                let mat = bundle.materials.iter().find(|m| m.id == material_id).ok_or_else(|| {
+                    McpError::InvalidParams {
+                        method: "tools/call".into(),
+                        message: format!("unknown material {material_id:?}"),
+                        fix: "call media_list for valid ids".into(),
+                    }
+                })?;
+                let src = self.dir.join(&mat.path);
+                let bins = cutora_media::FfmpegBins::resolve().map_err(|e| McpError::ToolFailed {
+                    tool: "audio_extract".into(),
+                    message: format!("ffmpeg missing: {e}"),
+                    fix: "install ffmpeg".into(),
+                })?;
+                let file = std::path::Path::new(&out_name).file_name().and_then(|s| s.to_str()).unwrap_or("extracted.wav").to_owned();
+                let dest_rel = format!("assets/audio/{file}");
+                let dest = self.dir.join(&dest_rel);
+                if let Some(p) = dest.parent() {
+                    std::fs::create_dir_all(p).map_err(|e| McpError::ToolFailed {
+                        tool: "audio_extract".into(), message: format!("cannot create dir: {e}"),
+                        fix: "check the job folder is writable".into(),
+                    })?;
+                }
+                let st = std::process::Command::new(&bins.ffmpeg)
+                    .args(cutora_audio::extract_args(&src, &dest))
+                    .stdin(std::process::Stdio::null())
+                    .stdout(std::process::Stdio::null())
+                    .stderr(std::process::Stdio::piped())
+                    .output().map_err(|e| McpError::ToolFailed {
+                        tool: "audio_extract".into(), message: format!("ffmpeg failed: {e}"),
+                        fix: "check ffmpeg runs".into(),
+                    })?;
+                if !st.status.success() {
+                    return Err(McpError::ToolFailed {
+                        tool: "audio_extract".into(),
+                        message: "extraction failed".into(),
+                        fix: "check the video has an audio stream".into(),
+                    });
+                }
+                let id = uuid::Uuid::new_v4().to_string();
+                let undo_id = dispatch(&mut self.editor, Command::MaterialAdd {
+                    material: cutora_model::Material {
+                        id: id.clone(), kind: cutora_model::MaterialKind::Audio,
+                        path: dest_rel, duration_us: mat.duration_us, name: file, ..Default::default()
+                    },
+                })?;
+                Ok(serde_json::json!({"mediaId": id, "undo_id": undo_id}))
+            }
+            "audio_enhance" => {
+                let material_id = Self::get_str(&args, "material")?;
+                let strength = args.get("strength").and_then(|v| v.as_f64()).unwrap_or(0.6) as f32;
+                if !(0.0..=1.0).contains(&strength) {
+                    return Err(McpError::InvalidParams {
+                        method: "tools/call".into(), message: "bad strength".into(),
+                        fix: "use 0..1".into(),
+                    });
+                }
+                let bundle = self.editor.bundle().clone();
+                let mat = bundle.materials.iter().find(|m| m.id == material_id).ok_or_else(|| {
+                    McpError::InvalidParams {
+                        method: "tools/call".into(),
+                        message: format!("unknown material {material_id:?}"),
+                        fix: "call media_list for valid ids".into(),
+                    }
+                })?;
+                let src = self.dir.join(&mat.path);
+                let bins = cutora_media::FfmpegBins::resolve().map_err(|e| McpError::ToolFailed {
+                    tool: "audio_enhance".into(), message: format!("ffmpeg missing: {e}"),
+                    fix: "install ffmpeg".into(),
+                })?;
+                let stem = std::path::Path::new(&mat.name).file_stem().and_then(|s| s.to_str()).unwrap_or("audio").to_owned();
+                let dest_rel = format!("assets/audio/{stem}-enhanced.wav");
+                let dest = self.dir.join(&dest_rel);
+                let st = std::process::Command::new(&bins.ffmpeg)
+                    .args(cutora_audio::denoise_args(&src, strength, &dest))
+                    .stdin(std::process::Stdio::null())
+                    .stdout(std::process::Stdio::null())
+                    .stderr(std::process::Stdio::piped())
+                    .output().map_err(|e| McpError::ToolFailed {
+                        tool: "audio_enhance".into(), message: format!("ffmpeg failed: {e}"),
+                        fix: "check ffmpeg runs".into(),
+                    })?;
+                if !st.status.success() {
+                    return Err(McpError::ToolFailed {
+                        tool: "audio_enhance".into(), message: "denoise failed".into(),
+                        fix: "check ffmpeg afftdn filter".into(),
+                    });
+                }
+                let id = uuid::Uuid::new_v4().to_string();
+                let undo_id = dispatch(&mut self.editor, Command::MaterialAdd {
+                    material: cutora_model::Material {
+                        id: id.clone(), kind: cutora_model::MaterialKind::Audio,
+                        path: dest_rel, duration_us: mat.duration_us,
+                        name: format!("{stem}-enhanced.wav"), ..Default::default()
+                    },
+                })?;
+                Ok(serde_json::json!({"mediaId": id, "undo_id": undo_id}))
+            }
+            "tts" => {
+                let text = Self::get_str(&args, "text")?;
+                if text.trim().is_empty() {
+                    return Err(McpError::InvalidParams {
+                        method: "tools/call".into(), message: "empty text".into(),
+                        fix: "pass words to speak".into(),
+                    });
+                }
+                let voice = args.get("voice").and_then(|v| v.as_str()).unwrap_or("en").to_owned();
+                let wpm = args.get("wpm").and_then(|v| v.as_u64()).unwrap_or(175) as u32;
+                let out_name = args.get("out_name").and_then(|v| v.as_str()).unwrap_or("tts.wav").to_owned();
+                let bin = cutora_audio::find_tts().ok_or_else(|| McpError::ToolFailed {
+                    tool: "tts".into(), message: "no TTS engine found".into(),
+                    fix: "install espeak-ng or piper".into(),
+                })?;
+                let file = std::path::Path::new(&out_name).file_name().and_then(|s| s.to_str()).unwrap_or("tts.wav").to_owned();
+                let dest_rel = format!("assets/audio/{file}");
+                let dest = self.dir.join(&dest_rel);
+                if let Some(p) = dest.parent() {
+                    std::fs::create_dir_all(p).map_err(|e| McpError::ToolFailed {
+                        tool: "tts".into(), message: format!("cannot create dir: {e}"),
+                        fix: "check the job folder is writable".into(),
+                    })?;
+                }
+                let tts_args = cutora_audio::tts_args(&bin, &voice, wpm, &text, &dest);
+                let is_piper = bin.file_name().and_then(|s| s.to_str()).unwrap_or("").contains("piper");
+                if is_piper {
+                    use std::io::Write;
+                    let mut child = std::process::Command::new(&bin)
+                        .args(&tts_args[1..])
+                        .stdin(std::process::Stdio::piped())
+                        .stdout(std::process::Stdio::null())
+                        .stderr(std::process::Stdio::piped())
+                        .spawn().map_err(|e| McpError::ToolFailed {
+                            tool: "tts".into(), message: format!("spawn failed: {e}"),
+                            fix: "check piper runs".into(),
+                        })?;
+                    if let Some(mut stdin) = child.stdin.take() {
+                        let _ = stdin.write_all(text.as_bytes());
+                    }
+                    let out = child.wait_with_output().map_err(|e| McpError::ToolFailed {
+                        tool: "tts".into(), message: format!("wait failed: {e}"),
+                        fix: "check piper runs".into(),
+                    })?;
+                    if !out.status.success() {
+                        return Err(McpError::ToolFailed {
+                            tool: "tts".into(), message: "piper synthesis failed".into(),
+                            fix: "check the voice model".into(),
+                        });
+                    }
+                } else {
+                    let st = std::process::Command::new(&bin)
+                        .args(&tts_args[1..])
+                        .stdin(std::process::Stdio::null())
+                        .stdout(std::process::Stdio::null())
+                        .stderr(std::process::Stdio::piped())
+                        .output().map_err(|e| McpError::ToolFailed {
+                            tool: "tts".into(), message: format!("spawn failed: {e}"),
+                            fix: "check espeak-ng runs".into(),
+                        })?;
+                    if !st.status.success() {
+                        return Err(McpError::ToolFailed {
+                            tool: "tts".into(), message: "espeak-ng synthesis failed".into(),
+                            fix: "check the voice name".into(),
+                        });
+                    }
+                }
+                let id = uuid::Uuid::new_v4().to_string();
+                let undo_id = dispatch(&mut self.editor, Command::MaterialAdd {
+                    material: cutora_model::Material {
+                        id: id.clone(), kind: cutora_model::MaterialKind::Audio,
+                        path: dest_rel, duration_us: 0, name: file, ..Default::default()
+                    },
+                })?;
+                Ok(serde_json::json!({"mediaId": id, "undo_id": undo_id}))
+            }
+            "voice_change" => {
+                let material_id = Self::get_str(&args, "material")?;
+                let pitch_semi = args.get("pitch_semi").and_then(|v| v.as_f64()).unwrap_or(0.0) as f32;
+                let rate = args.get("rate").and_then(|v| v.as_f64()).unwrap_or(1.0) as f32;
+                if !(-12.0..=12.0).contains(&pitch_semi) || !(0.5..=2.0).contains(&rate) {
+                    return Err(McpError::InvalidParams {
+                        method: "tools/call".into(), message: "bad pitch/rate".into(),
+                        fix: "use pitch -12..12, rate 0.5..2".into(),
+                    });
+                }
+                let bundle = self.editor.bundle().clone();
+                let mat = bundle.materials.iter().find(|m| m.id == material_id).ok_or_else(|| {
+                    McpError::InvalidParams {
+                        method: "tools/call".into(),
+                        message: format!("unknown material {material_id:?}"),
+                        fix: "call media_list for valid ids".into(),
+                    }
+                })?;
+                let src = self.dir.join(&mat.path);
+                let bins = cutora_media::FfmpegBins::resolve().map_err(|e| McpError::ToolFailed {
+                    tool: "voice_change".into(), message: format!("ffmpeg missing: {e}"),
+                    fix: "install ffmpeg".into(),
+                })?;
+                let stem = std::path::Path::new(&mat.name).file_stem().and_then(|s| s.to_str()).unwrap_or("audio").to_owned();
+                let dest_rel = format!("assets/audio/{stem}-voice.wav");
+                let dest = self.dir.join(&dest_rel);
+                let st = std::process::Command::new(&bins.ffmpeg)
+                    .args(cutora_audio::voice_args(&src, pitch_semi, rate, &dest))
+                    .stdin(std::process::Stdio::null())
+                    .stdout(std::process::Stdio::null())
+                    .stderr(std::process::Stdio::piped())
+                    .output().map_err(|e| McpError::ToolFailed {
+                        tool: "voice_change".into(), message: format!("ffmpeg failed: {e}"),
+                        fix: "check ffmpeg runs".into(),
+                    })?;
+                if !st.status.success() {
+                    return Err(McpError::ToolFailed {
+                        tool: "voice_change".into(), message: "voice change failed".into(),
+                        fix: "check ffmpeg asetrate/aresample/atempo".into(),
+                    });
+                }
+                let id = uuid::Uuid::new_v4().to_string();
+                let undo_id = dispatch(&mut self.editor, Command::MaterialAdd {
+                    material: cutora_model::Material {
+                        id: id.clone(), kind: cutora_model::MaterialKind::Audio,
+                        path: dest_rel, duration_us: mat.duration_us,
+                        name: format!("{stem}-voice.wav"), ..Default::default()
+                    },
+                })?;
+                Ok(serde_json::json!({"mediaId": id, "undo_id": undo_id}))
+            }
+            "vocal_isolate" => {
+                let material_id = Self::get_str(&args, "material")?;
+                let mode = match args.get("mode").and_then(|v| v.as_str()).unwrap_or("vocals").to_lowercase().as_str() {
+                    "vocals" => cutora_audio::IsolateMode::Vocals,
+                    "instrumental" | "karaoke" | "backing" => cutora_audio::IsolateMode::Instrumental,
+                    other => {
+                        return Err(McpError::InvalidParams {
+                            method: "tools/call".into(),
+                            message: format!("bad mode {other:?}"),
+                            fix: "use vocals|instrumental".into(),
+                        })
+                    }
+                };
+                let bundle = self.editor.bundle().clone();
+                let mat = bundle.materials.iter().find(|m| m.id == material_id).ok_or_else(|| {
+                    McpError::InvalidParams {
+                        method: "tools/call".into(),
+                        message: format!("unknown material {material_id:?}"),
+                        fix: "call media_list for valid ids".into(),
+                    }
+                })?;
+                let src = self.dir.join(&mat.path);
+                let bins = cutora_media::FfmpegBins::resolve().map_err(|e| McpError::ToolFailed {
+                    tool: "vocal_isolate".into(), message: format!("ffmpeg missing: {e}"),
+                    fix: "install ffmpeg".into(),
+                })?;
+                let stereo = cutora_media::audio_f32(&bins, &src, 0, mat.duration_us.max(0).max(60_000_000), None, cutora_media::MIX_RATE)
+                    .map_err(|e| McpError::ToolFailed {
+                        tool: "vocal_isolate".into(), message: format!("decode failed: {e}"),
+                        fix: "check the file has audio".into(),
+                    })?;
+                let out_pcm = cutora_audio::vocal_isolate(&stereo, mode);
+                let stem = std::path::Path::new(&mat.name).file_stem().and_then(|s| s.to_str()).unwrap_or("audio").to_owned();
+                let fname = format!("{stem}-{}.wav", if mode == cutora_audio::IsolateMode::Vocals { "vocals" } else { "instrumental" });
+                let dest_rel = format!("assets/audio/{fname}");
+                let dest = self.dir.join(&dest_rel);
+                if let Some(p) = dest.parent() {
+                    std::fs::create_dir_all(p).map_err(|e| McpError::ToolFailed {
+                        tool: "vocal_isolate".into(), message: format!("cannot create dir: {e}"),
+                        fix: "check the job folder is writable".into(),
+                    })?;
+                }
+                cutora_export::write_wav_stereo(&dest, &out_pcm, cutora_media::MIX_RATE).map_err(|e| McpError::ToolFailed {
+                    tool: "vocal_isolate".into(), message: format!("wav write failed: {e}"),
+                    fix: "check disk space".into(),
+                })?;
+                let id = uuid::Uuid::new_v4().to_string();
+                let undo_id = dispatch(&mut self.editor, Command::MaterialAdd {
+                    material: cutora_model::Material {
+                        id: id.clone(), kind: cutora_model::MaterialKind::Audio,
+                        path: dest_rel, duration_us: mat.duration_us, name: fname, ..Default::default()
+                    },
+                })?;
+                Ok(serde_json::json!({"mediaId": id, "undo_id": undo_id}))
             }
             "keyframe_set" => {
                 let clip = Self::parse_seg(&Self::get_str(&args, "clip")?)?;
@@ -1130,7 +1552,7 @@ impl McpSession {
             &scene_id,
             cutora_time::MediaTime(at_us),
             &|seg, mat, src_us| {
-                if mat.kind == cutora_model::MaterialKind::Audio || mat.path.is_empty() {
+                if matches!(mat.kind, cutora_model::MaterialKind::Audio | cutora_model::MaterialKind::Music | cutora_model::MaterialKind::Sfx) || mat.path.is_empty() {
                     return None;
                 }
                 lib.resolve(&seg.material_id).and_then(|p| {
@@ -1188,13 +1610,31 @@ impl McpSession {
             .and_then(|s| s.to_str())
             .unwrap_or("")
             .to_lowercase();
-        let (sub, kind) = if ["wav", "mp3", "aac", "ogg", "flac"].contains(&ext.as_str()) {
+        let (mut sub, mut kind) = if ["wav", "mp3", "aac", "ogg", "flac"].contains(&ext.as_str()) {
             ("audio", cutora_model::MaterialKind::Audio)
         } else if ["png", "jpg", "jpeg", "webp"].contains(&ext.as_str()) {
             ("image", cutora_model::MaterialKind::Image)
         } else {
             ("video", cutora_model::MaterialKind::Video)
         };
+        // Optional kind override: music/sfx live under audio/.
+        if let Some(k) = args.get("kind").and_then(|v| v.as_str()) {
+            (sub, kind) = match k.to_lowercase().as_str() {
+                "video" => ("video", cutora_model::MaterialKind::Video),
+                "audio" => ("audio", cutora_model::MaterialKind::Audio),
+                "music" => ("audio/music", cutora_model::MaterialKind::Music),
+                "sfx" => ("audio/sfx", cutora_model::MaterialKind::Sfx),
+                "image" => ("image", cutora_model::MaterialKind::Image),
+                "text" => ("video", cutora_model::MaterialKind::Text),
+                _ => {
+                    return Err(McpError::InvalidParams {
+                        method: "tools/call".into(),
+                        message: format!("bad kind {k:?}"),
+                        fix: "use video|audio|music|sfx|image|text".into(),
+                    })
+                }
+            };
+        }
         let dest_rel = format!("assets/{sub}/{fname}");
         let dest = self.dir.join(&dest_rel);
         if let Some(parent) = dest.parent() {
@@ -1367,7 +1807,7 @@ impl McpSession {
                     &scene_id,
                     cutora_time::MediaTime(t),
                     &|seg, mat, src_us| {
-                        if mat.kind == cutora_model::MaterialKind::Audio || mat.path.is_empty() {
+                        if matches!(mat.kind, cutora_model::MaterialKind::Audio | cutora_model::MaterialKind::Music | cutora_model::MaterialKind::Sfx) || mat.path.is_empty() {
                             return None;
                         }
                         lib.resolve(&seg.material_id).and_then(|p| {
@@ -1842,5 +2282,51 @@ mod tests {
             )
             .unwrap_err();
         assert!(format!("{err}").contains("unknown multicam group"));
+    }
+
+    #[test]
+    fn text_audio_tools_gate_and_validate() {
+        let mut s = test_session(true);
+        let seg = s.bundle().scenes[0].tracks[0].segments[0].id.to_string();
+        // text_template_list is a read tool: no gating.
+        let list = s.call_tool("text_template_list", serde_json::json!({})).unwrap();
+        assert!(list["templates"].as_array().unwrap().len() >= 7);
+        // Write tools gate.
+        for (tool, args) in [
+            (
+                "element_set_text",
+                serde_json::json!({"clip": seg, "text": "Hi", "template": "pop"}),
+            ),
+            ("captions_generate", serde_json::json!({"material": "m1", "track": "t"})),
+            ("audio_extract", serde_json::json!({"material": "m1"})),
+            ("audio_enhance", serde_json::json!({"material": "m1", "strength": 0.5})),
+            ("tts", serde_json::json!({"text": "hello"})),
+            ("voice_change", serde_json::json!({"material": "m1", "pitch_semi": 3.0})),
+            ("vocal_isolate", serde_json::json!({"material": "m1", "mode": "vocals"})),
+        ] {
+            let err = s.call_tool(tool, args.clone()).unwrap_err();
+            assert_eq!(err.to_rpc().code, 4001, "{tool}");
+        }
+        // Ungated validation without disk writes.
+        let mut u = test_session(false);
+        let err = u
+            .call_tool(
+                "element_set_text",
+                serde_json::json!({"clip": seg, "text": "Hi", "template": "swirl"}),
+            )
+            .unwrap_err();
+        assert!(format!("{err}").contains("unknown text template"));
+        let err = u
+            .call_tool("vocal_isolate", serde_json::json!({"material": "m1", "mode": "echo"}))
+            .unwrap_err();
+        assert!(format!("{err}").contains("bad mode"));
+        let err = u
+            .call_tool("audio_enhance", serde_json::json!({"material": "m1", "strength": 9.0}))
+            .unwrap_err();
+        assert!(format!("{err}").contains("bad strength"));
+        let err = u
+            .call_tool("tts", serde_json::json!({"text": "   "}))
+            .unwrap_err();
+        assert!(format!("{err}").contains("empty text"));
     }
 }

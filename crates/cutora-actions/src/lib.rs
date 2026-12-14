@@ -194,6 +194,7 @@ fn action_to_command(
                 Some(t) => Some(cutora_model::TextContent {
                     text: t.to_owned(),
                     size_px: args.get("size_px").and_then(|v| v.as_f64()).unwrap_or(64.0) as f32,
+                    template: args.get("template").and_then(|v| v.as_str()).unwrap_or("").to_owned(),
                     ..Default::default()
                 }),
             };

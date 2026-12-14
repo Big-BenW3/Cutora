@@ -130,6 +130,18 @@ fn segment_defaults() {
     assert!(seg.effects.is_empty());
     assert!(seg.masks.is_empty());
     assert!(seg.text.is_none());
+    assert!(seg.transition_in.is_none());
+    assert!(!seg.optical_flow);
+}
+
+#[test]
+fn text_template_defaults_to_static() {
+    let t = cutora_model::TextContent::default();
+    assert!(t.template.is_empty());
+    // Old JSON without template loads as static.
+    let json = r#"{"text":"Hi"}"#;
+    let back: cutora_model::TextContent = serde_json::from_str(json).unwrap();
+    assert!(back.template.is_empty());
 }
 
 #[test]
@@ -162,6 +174,8 @@ fn newtype_ids_are_distinct() {
 fn material_kinds_serialize() {
     assert_eq!(serde_json::to_string(&MaterialKind::Video).unwrap(), "\"video\"");
     assert_eq!(serde_json::to_string(&MaterialKind::Audio).unwrap(), "\"audio\"");
+    assert_eq!(serde_json::to_string(&MaterialKind::Music).unwrap(), "\"music\"");
+    assert_eq!(serde_json::to_string(&MaterialKind::Sfx).unwrap(), "\"sfx\"");
     assert_eq!(serde_json::to_string(&MaterialKind::Image).unwrap(), "\"image\"");
     assert_eq!(serde_json::to_string(&MaterialKind::Text).unwrap(), "\"text\"");
     assert_eq!(serde_json::to_string(&MaterialKind::Sticker).unwrap(), "\"sticker\"");

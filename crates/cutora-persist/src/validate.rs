@@ -78,6 +78,14 @@ pub fn validate_bundle(bundle: &cutora_model::ProjectBundle) -> Result<(), Valid
                         )));
                     }
                 }
+                if let Some(t) = seg.text.as_ref() {
+                    if !cutora_textgfx::is_known_template(&t.template) {
+                        return Err(ValidationError(format!(
+                            "unknown text template {:?} on segment {}",
+                            t.template, seg.id
+                        )));
+                    }
+                }
                 for m in &seg.masks {
                     match m.shape.to_lowercase().as_str() {
                         "circle" | "rect" | "linear" | "mirror" | "heart" | "star" => {}

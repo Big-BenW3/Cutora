@@ -129,6 +129,19 @@ fn label_for(key: &str) -> String {
     key.replace('_', " ")
 }
 
+/// Animated text template ids for the desktop text panel gallery.
+/// Same registry as CLI `--template` and MCP `element_set_text.template`.
+#[must_use]
+pub fn text_template_options() -> Vec<(String, String)> {
+    cutora_textgfx::list_templates()
+        .iter()
+        .map(|(id, desc)| {
+            let label = if id.is_empty() { "static".to_owned() } else { (*id).to_owned() };
+            (label, (*desc).to_owned())
+        })
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -197,5 +210,14 @@ mod tests {
         assert_eq!(widgets.len(), 2);
         assert!(errors.is_empty());
         assert_eq!(widgets[0].value, ParamValue::Number(0.0));
+    }
+
+    #[test]
+    fn text_templates_cover_registry() {
+        let opts = text_template_options();
+        assert!(opts.iter().any(|(id, _)| id == "static"));
+        for id in ["pop", "fade", "slide-up", "slide-left", "bounce", "typewriter"] {
+            assert!(opts.iter().any(|(o, _)| o == id), "missing {id}");
+        }
     }
 }

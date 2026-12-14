@@ -14,6 +14,7 @@ uuid = { workspace = true }
 cutora-time = { workspace = true }
 cutora-model = { workspace = true }
 cutora-effects = { workspace = true }
+cutora-textgfx = { workspace = true }
 
 [dev-dependencies]
 tempfile = { workspace = true }

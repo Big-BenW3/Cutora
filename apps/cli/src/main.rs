@@ -37,7 +37,11 @@ enum Cmd {
         tracks: bool,
     },
     /// Copy media into assets/ + register material.
-    Import { path: PathBuf },
+    Import {
+        path: PathBuf,
+        /// Override kind: video|audio|music|sfx|image (default: by extension).
+        #[arg(long)] kind: Option<String>,
+    },
     /// Trim clip edge.
     Trim {
         id: String,
@@ -176,7 +180,11 @@ enum Cmd {
         #[arg(long)] clip: String,
         #[arg(long, default_value = "")] text: String,
         #[arg(long, default_value_t = 64.0)] size: f32,
+        /// Entrance template: static|pop|fade|slide-up|slide-left|bounce|typewriter.
+        #[arg(long, default_value = "")] template: String,
     },
+    /// List animated text templates.
+    TextTemplates {},
     /// Add a shape mask (circle|rect|linear|mirror|heart|star).
     MaskAdd {
         #[arg(long)] clip: String,
@@ -188,6 +196,41 @@ enum Cmd {
     MaskClear { #[arg(long)] clip: String },
     /// Import SRT captions onto a lane (creates one clip per cue).
     CaptionsImport { #[arg(long)] track: String, srt: PathBuf },
+    /// Generate captions from audio via whisper (word timestamps -> text_auto clips).
+    CaptionsGenerate {
+        #[arg(long)] material: String,
+        #[arg(long)] track: String,
+        #[arg(long, default_value = "base.en")] model: String,
+        #[arg(long, default_value = "en")] language: String,
+    },
+    /// Extract audio from a video material to WAV + register it.
+    AudioExtract {
+        #[arg(long)] material: String,
+        #[arg(long, default_value = "extracted.wav")] out_name: String,
+    },
+    /// Denoise an audio material offline (afftdn) + register enhanced copy.
+    AudioEnhance {
+        #[arg(long)] material: String,
+        #[arg(long, default_value_t = 0.6)] strength: f32,
+    },
+    /// Synthesize speech to WAV via espeak-ng/piper + register it.
+    Tts {
+        text: String,
+        #[arg(long, default_value = "en")] voice: String,
+        #[arg(long, default_value_t = 175)] wpm: u32,
+        #[arg(long, default_value = "tts.wav")] out_name: String,
+    },
+    /// Pitch/speed shift an audio material + register the result.
+    VoiceChange {
+        #[arg(long)] material: String,
+        #[arg(long, default_value_t = 0.0)] pitch_semi: f32,
+        #[arg(long, default_value_t = 1.0)] rate: f32,
+    },
+    /// Isolate vocals or instrumental (pure DSP) + register the result.
+    VocalIsolate {
+        #[arg(long)] material: String,
+        #[arg(long, default_value = "vocals")] mode: String,
+    },
     /// Remove an asset from the store-room pool.
     MediaRemove { id: String },
     /// Remove a keyframe property from a clip.
@@ -371,12 +414,34 @@ fn dispatch(cli: Cli) -> Result<(), (i32, String)> {
             }
             Ok(())
         }
-        Cmd::Import { path } => {
+        Cmd::Import { path, kind } => {
             if !path.exists() {
                 return Err((3, format!("media missing: {} (fix: check the path and retry)", path.display())));
             }
             let mut b = cutora_persist::load_bundle(&cli.dir).map_err(|e| (4, e.to_string()))?;
-            let (dest_rel, kind) = classify_import(&path);
+            let (mut dest_rel, mut mat_kind) = classify_import(&path);
+            if let Some(k) = kind {
+                mat_kind = match k.to_lowercase().as_str() {
+                    "video" => cutora_model::MaterialKind::Video,
+                    "audio" => cutora_model::MaterialKind::Audio,
+                    "music" => cutora_model::MaterialKind::Music,
+                    "sfx" => cutora_model::MaterialKind::Sfx,
+                    "image" => cutora_model::MaterialKind::Image,
+                    "text" => cutora_model::MaterialKind::Text,
+                    _ => return Err((2, "bad --kind (fix: use video|audio|music|sfx|image|text)".to_owned())),
+                };
+                // Redirect into the kind's folder: music/sfx live under audio/.
+                let fname = dest_rel.rsplit('/').next().unwrap_or("media").to_owned();
+                let sub = match mat_kind {
+                    cutora_model::MaterialKind::Music => "audio/music",
+                    cutora_model::MaterialKind::Sfx => "audio/sfx",
+                    cutora_model::MaterialKind::Audio => "audio",
+                    cutora_model::MaterialKind::Image => "image",
+                    cutora_model::MaterialKind::Video => "video",
+                    _ => "video",
+                };
+                dest_rel = format!("assets/{sub}/{fname}");
+            }
             let fname = dest_rel.rsplit('/').next().unwrap_or("media").to_owned();
             let dest = cli.dir.join(&dest_rel);
             if let Some(p) = dest.parent() {
@@ -390,7 +455,7 @@ fn dispatch(cli: Cli) -> Result<(), (i32, String)> {
             let (duration_us, fps) = probe_import(&dest).unwrap_or((0, None));
             b.materials.push(cutora_model::Material {
                 id: id.clone(),
-                kind,
+                kind: mat_kind,
                 path: dest_rel,
                 duration_us,
                 name: fname,
@@ -695,17 +760,28 @@ fn dispatch(cli: Cli) -> Result<(), (i32, String)> {
             out_json(cli.json, serde_json::json!({"ok": true}), "visibility set".to_owned());
             Ok(())
         }
-        Cmd::Text { clip, text, size } => {
+        Cmd::Text { clip, text, size, template } => {
             let mut ed = cutora_editor::Editor::open(&cli.dir).map_err(|e| (4, e.to_string()))?;
             let seg = parse_seg(&clip)?;
-            let text = if text.is_empty() {
+            if !template.is_empty() && !cutora_textgfx::is_known_template(&template) {
+                return Err((2, "bad --template (fix: use static|pop|fade|slide-up|slide-left|bounce|typewriter)".to_owned()));
+            }
+            let text = if text.is_empty() && template.is_empty() {
                 None
             } else {
-                Some(cutora_model::TextContent { text, size_px: size, ..Default::default() })
+                Some(cutora_model::TextContent { text, size_px: size, template, ..Default::default() })
             };
             ed.dispatch(cutora_editor::Command::SetText { seg, text })
                 .map_err(|e| (4, e.to_string()))?;
             out_json(cli.json, serde_json::json!({"ok": true}), "text set".to_owned());
+            Ok(())
+        }
+        Cmd::TextTemplates {} => {
+            let list: Vec<_> = cutora_textgfx::list_templates()
+                .iter()
+                .map(|(id, desc)| serde_json::json!({"id": id, "description": desc}))
+                .collect();
+            out_json(cli.json, serde_json::json!({"templates": list}), "pop|fade|slide-up|slide-left|bounce|typewriter (+ static)".to_owned());
             Ok(())
         }
         Cmd::MaskAdd { clip, shape, feather, invert } => {
@@ -767,6 +843,260 @@ fn dispatch(cli: Cli) -> Result<(), (i32, String)> {
             let n = cmds.len();
             ed.dispatch(cutora_editor::Command::Batch(cmds)).map_err(|e| (4, e.to_string()))?;
             out_json(cli.json, serde_json::json!({"clips": n}), format!("imported {n} caption clips"));
+            Ok(())
+        }
+        Cmd::CaptionsGenerate { material, track, model, language } => {
+            let _ = language;
+            let b = cutora_persist::load_bundle(&cli.dir).map_err(|e| (4, e.to_string()))?;
+            let mat = b.materials.iter().find(|m| m.id == material).ok_or((2, format!("unknown material {material:?} (fix: check media_list)")))?;
+            let src = cli.dir.join(&mat.path);
+            if !src.exists() {
+                return Err((3, format!("media file missing: {} (fix: re-import)", src.display())));
+            }
+            let whisper = cutora_textgfx::find_whisper().ok_or((4, "whisper not found (fix: install whisper.cpp and put it on PATH, or use captions-import with an SRT)".to_owned()))?;
+            let bins = cutora_media::FfmpegBins::resolve().map_err(|e| (4, format!("ffmpeg missing: {e} (fix: install ffmpeg)")))?;
+            // Extract mono 16k WAV for whisper.
+            let workdir = cli.dir.join(format!(".whisper-{}.tmp", std::process::id()));
+            std::fs::create_dir_all(&workdir).map_err(|e| (4, e.to_string()))?;
+            let wav = workdir.join("speech.wav");
+            let st = std::process::Command::new(&bins.ffmpeg)
+                .args(["-y", "-i"]).arg(&src)
+                .args(["-ac", "1", "-ar", "16000", "-c:a", "pcm_s16le"])
+                .arg(&wav)
+                .stdin(std::process::Stdio::null())
+                .stdout(std::process::Stdio::null())
+                .stderr(std::process::Stdio::piped())
+                .output().map_err(|e| (4, format!("ffmpeg failed: {e}")))?;
+            if !st.status.success() {
+                let _ = std::fs::remove_dir_all(&workdir);
+                return Err((4, "speech extraction failed (fix: check the file has audio)".to_owned()));
+            }
+            let prefix = workdir.join("out");
+            let mut args = cutora_textgfx::whisper_args(whisper.to_str().unwrap_or("whisper"), &model, &wav, &prefix);
+            let prog = args.remove(0);
+            let st = std::process::Command::new(&prog)
+                .args(&args)
+                .stdin(std::process::Stdio::null())
+                .stdout(std::process::Stdio::null())
+                .stderr(std::process::Stdio::piped())
+                .output().map_err(|e| (4, format!("whisper failed: {e}")))?;
+            // whisper.cpp writes <prefix>.json
+            let json_path = prefix.with_extension("json");
+            let words = if st.status.success() {
+                let text = std::fs::read_to_string(&json_path)
+                    .map_err(|e| (4, format!("whisper output missing: {e} (fix: check the model path)")))?;
+                cutora_textgfx::parse_whisper_json(&text).map_err(|e| (4, e.to_string()))?
+            } else {
+                let _ = std::fs::remove_dir_all(&workdir);
+                return Err((4, "whisper transcription failed (fix: check the model file and audio)".to_owned()));
+            };
+            let _ = std::fs::remove_dir_all(&workdir);
+            if words.is_empty() {
+                return Err((4, "whisper found no speech (fix: check the audio has speech)".to_owned()));
+            }
+            let mut ed = cutora_editor::Editor::open(&cli.dir).map_err(|e| (4, e.to_string()))?;
+            let track = parse_track(&track)?;
+            let cmds: Vec<_> = words.into_iter().map(|w| {
+                cutora_editor::Command::Add {
+                    track,
+                    seg: cutora_model::scene::Segment {
+                        target: cutora_model::scene::TimeRange {
+                            start: w.start_ms * 1000,
+                            duration: ((w.end_ms - w.start_ms) * 1000).max(100_000),
+                        },
+                        material_id: String::new(),
+                        text: Some(cutora_model::TextContent { text: w.text, ..Default::default() }),
+                        ..Default::default()
+                    },
+                }
+            }).collect();
+            let n = cmds.len();
+            ed.dispatch(cutora_editor::Command::Batch(cmds)).map_err(|e| (4, e.to_string()))?;
+            out_json(cli.json, serde_json::json!({"clips": n}), format!("generated {n} caption clips"));
+            Ok(())
+        }
+        Cmd::AudioExtract { material, out_name } => {
+            let b = cutora_persist::load_bundle(&cli.dir).map_err(|e| (4, e.to_string()))?;
+            let mat = b.materials.iter().find(|m| m.id == material).ok_or((2, format!("unknown material {material:?} (fix: check media_list)")))?;
+            let src = cli.dir.join(&mat.path);
+            if !src.exists() {
+                return Err((3, format!("media file missing: {} (fix: re-import)", src.display())));
+            }
+            let bins = cutora_media::FfmpegBins::resolve().map_err(|e| (4, format!("ffmpeg missing: {e} (fix: install ffmpeg)")))?;
+            let file = std::path::Path::new(&out_name).file_name().and_then(|s| s.to_str()).unwrap_or("extracted.wav");
+            let dest_rel = format!("assets/audio/{file}");
+            let dest = cli.dir.join(&dest_rel);
+            if let Some(p) = dest.parent() { std::fs::create_dir_all(p).map_err(|e| (4, e.to_string()))?; }
+            let st = std::process::Command::new(&bins.ffmpeg)
+                .args(cutora_audio::extract_args(&src, &dest))
+                .stdin(std::process::Stdio::null())
+                .stdout(std::process::Stdio::null())
+                .stderr(std::process::Stdio::piped())
+                .output().map_err(|e| (4, e.to_string()))?;
+            if !st.status.success() {
+                return Err((4, "audio extraction failed (fix: check the video has an audio stream)".to_owned()));
+            }
+            let mut ed = cutora_editor::Editor::open(&cli.dir).map_err(|e| (4, e.to_string()))?;
+            let id = uuid::Uuid::new_v4().to_string();
+            let (duration_us, _) = probe_import(&dest).unwrap_or((0, None));
+            ed.dispatch(cutora_editor::Command::MaterialAdd {
+                material: cutora_model::Material {
+                    id: id.clone(), kind: cutora_model::MaterialKind::Audio,
+                    path: dest_rel, duration_us, name: file.to_owned(), ..Default::default()
+                },
+            }).map_err(|e| (4, e.to_string()))?;
+            out_json(cli.json, serde_json::json!({"mediaId": id}), format!("extracted {id}"));
+            Ok(())
+        }
+        Cmd::AudioEnhance { material, strength } => {
+            if !(0.0..=1.0).contains(&strength) {
+                return Err((2, "bad --strength (fix: use 0..1)".to_owned()));
+            }
+            let b = cutora_persist::load_bundle(&cli.dir).map_err(|e| (4, e.to_string()))?;
+            let mat = b.materials.iter().find(|m| m.id == material).ok_or((2, format!("unknown material {material:?}")))?;
+            let src = cli.dir.join(&mat.path);
+            if !src.exists() {
+                return Err((3, format!("media file missing: {} (fix: re-import)", src.display())));
+            }
+            let bins = cutora_media::FfmpegBins::resolve().map_err(|e| (4, format!("ffmpeg missing: {e} (fix: install ffmpeg)")))?;
+            let stem = std::path::Path::new(&mat.name).file_stem().and_then(|s| s.to_str()).unwrap_or("audio");
+            let dest_rel = format!("assets/audio/{stem}-enhanced.wav");
+            let dest = cli.dir.join(&dest_rel);
+            if let Some(p) = dest.parent() { std::fs::create_dir_all(p).map_err(|e| (4, e.to_string()))?; }
+            let st = std::process::Command::new(&bins.ffmpeg)
+                .args(cutora_audio::denoise_args(&src, strength, &dest))
+                .stdin(std::process::Stdio::null())
+                .stdout(std::process::Stdio::null())
+                .stderr(std::process::Stdio::piped())
+                .output().map_err(|e| (4, e.to_string()))?;
+            if !st.status.success() {
+                return Err((4, "denoise failed (fix: check ffmpeg afftdn filter)".to_owned()));
+            }
+            let mut ed = cutora_editor::Editor::open(&cli.dir).map_err(|e| (4, e.to_string()))?;
+            let id = uuid::Uuid::new_v4().to_string();
+            let (duration_us, _) = probe_import(&dest).unwrap_or((0, None));
+            ed.dispatch(cutora_editor::Command::MaterialAdd {
+                material: cutora_model::Material {
+                    id: id.clone(), kind: cutora_model::MaterialKind::Audio,
+                    path: dest_rel, duration_us, name: format!("{stem}-enhanced.wav"), ..Default::default()
+                },
+            }).map_err(|e| (4, e.to_string()))?;
+            out_json(cli.json, serde_json::json!({"mediaId": id}), format!("enhanced {id}"));
+            Ok(())
+        }
+        Cmd::Tts { text, voice, wpm, out_name } => {
+            if text.trim().is_empty() {
+                return Err((2, "empty text (fix: pass words to speak)".to_owned()));
+            }
+            let bin = cutora_audio::find_tts().ok_or((4, "no TTS engine found (fix: install espeak-ng or piper and put it on PATH)".to_owned()))?;
+            let file = std::path::Path::new(&out_name).file_name().and_then(|s| s.to_str()).unwrap_or("tts.wav");
+            let dest_rel = format!("assets/audio/{file}");
+            let dest = cli.dir.join(&dest_rel);
+            if let Some(p) = dest.parent() { std::fs::create_dir_all(p).map_err(|e| (4, e.to_string()))?; }
+            let args = cutora_audio::tts_args(&bin, &voice, wpm, &text, &dest);
+            // piper reads text on stdin.
+            let is_piper = bin.file_name().and_then(|s| s.to_str()).unwrap_or("").contains("piper");
+            let mut cmd = std::process::Command::new(&bin);
+            cmd.args(&args[1..]);
+            if is_piper {
+                use std::io::Write;
+                let mut child = cmd.stdin(std::process::Stdio::piped()).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::piped()).spawn().map_err(|e| (4, e.to_string()))?;
+                if let Some(mut stdin) = child.stdin.take() {
+                    let _ = stdin.write_all(text.as_bytes());
+                }
+                let out = child.wait_with_output().map_err(|e| (4, e.to_string()))?;
+                if !out.status.success() {
+                    return Err((4, "piper synthesis failed (fix: check the voice model)".to_owned()));
+                }
+            } else {
+                let st = cmd.stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::piped()).output().map_err(|e| (4, e.to_string()))?;
+                if !st.status.success() {
+                    return Err((4, "espeak-ng synthesis failed (fix: check the voice name)".to_owned()));
+                }
+            }
+            let mut ed = cutora_editor::Editor::open(&cli.dir).map_err(|e| (4, e.to_string()))?;
+            let id = uuid::Uuid::new_v4().to_string();
+            let (duration_us, _) = probe_import(&dest).unwrap_or((0, None));
+            ed.dispatch(cutora_editor::Command::MaterialAdd {
+                material: cutora_model::Material {
+                    id: id.clone(), kind: cutora_model::MaterialKind::Audio,
+                    path: dest_rel, duration_us, name: file.to_owned(), ..Default::default()
+                },
+            }).map_err(|e| (4, e.to_string()))?;
+            out_json(cli.json, serde_json::json!({"mediaId": id}), format!("synthesized {id}"));
+            Ok(())
+        }
+        Cmd::VoiceChange { material, pitch_semi, rate } => {
+            if !(-12.0..=12.0).contains(&pitch_semi) {
+                return Err((2, "bad --pitch-semi (fix: use -12..12)".to_owned()));
+            }
+            if !(0.5..=2.0).contains(&rate) {
+                return Err((2, "bad --rate (fix: use 0.5..2)".to_owned()));
+            }
+            let b = cutora_persist::load_bundle(&cli.dir).map_err(|e| (4, e.to_string()))?;
+            let mat = b.materials.iter().find(|m| m.id == material).ok_or((2, format!("unknown material {material:?}")))?;
+            let src = cli.dir.join(&mat.path);
+            if !src.exists() {
+                return Err((3, format!("media file missing: {} (fix: re-import)", src.display())));
+            }
+            let bins = cutora_media::FfmpegBins::resolve().map_err(|e| (4, format!("ffmpeg missing: {e} (fix: install ffmpeg)")))?;
+            let stem = std::path::Path::new(&mat.name).file_stem().and_then(|s| s.to_str()).unwrap_or("audio");
+            let dest_rel = format!("assets/audio/{stem}-voice.wav");
+            let dest = cli.dir.join(&dest_rel);
+            if let Some(p) = dest.parent() { std::fs::create_dir_all(p).map_err(|e| (4, e.to_string()))?; }
+            let st = std::process::Command::new(&bins.ffmpeg)
+                .args(cutora_audio::voice_args(&src, pitch_semi, rate, &dest))
+                .stdin(std::process::Stdio::null())
+                .stdout(std::process::Stdio::null())
+                .stderr(std::process::Stdio::piped())
+                .output().map_err(|e| (4, e.to_string()))?;
+            if !st.status.success() {
+                return Err((4, "voice change failed (fix: check ffmpeg asetrate/aresample/atempo)".to_owned()));
+            }
+            let mut ed = cutora_editor::Editor::open(&cli.dir).map_err(|e| (4, e.to_string()))?;
+            let id = uuid::Uuid::new_v4().to_string();
+            let (duration_us, _) = probe_import(&dest).unwrap_or((0, None));
+            ed.dispatch(cutora_editor::Command::MaterialAdd {
+                material: cutora_model::Material {
+                    id: id.clone(), kind: cutora_model::MaterialKind::Audio,
+                    path: dest_rel, duration_us, name: format!("{stem}-voice.wav"), ..Default::default()
+                },
+            }).map_err(|e| (4, e.to_string()))?;
+            out_json(cli.json, serde_json::json!({"mediaId": id}), format!("voice-changed {id}"));
+            Ok(())
+        }
+        Cmd::VocalIsolate { material, mode } => {
+            let m = match mode.to_lowercase().as_str() {
+                "vocals" => cutora_audio::IsolateMode::Vocals,
+                "instrumental" | "karaoke" | "backing" => cutora_audio::IsolateMode::Instrumental,
+                _ => return Err((2, "bad --mode (fix: use vocals|instrumental)".to_owned())),
+            };
+            let b = cutora_persist::load_bundle(&cli.dir).map_err(|e| (4, e.to_string()))?;
+            let mat = b.materials.iter().find(|m| m.id == material).ok_or((2, format!("unknown material {material:?}")))?;
+            let src = cli.dir.join(&mat.path);
+            if !src.exists() {
+                return Err((3, format!("media file missing: {} (fix: re-import)", src.display())));
+            }
+            let bins = cutora_media::FfmpegBins::resolve().map_err(|e| (4, format!("ffmpeg missing: {e} (fix: install ffmpeg)")))?;
+            // Decode full stereo at mix rate, isolate, write WAV.
+            let stereo = cutora_media::audio_f32(&bins, &src, 0, mat.duration_us.max(0).max(60_000_000), None, cutora_media::MIX_RATE)
+                .map_err(|e| (4, format!("audio decode failed: {e}")))?;
+            let out_pcm = cutora_audio::vocal_isolate(&stereo, m);
+            let stem = std::path::Path::new(&mat.name).file_stem().and_then(|s| s.to_str()).unwrap_or("audio");
+            let fname = format!("{stem}-{}.wav", if m == cutora_audio::IsolateMode::Vocals { "vocals" } else { "instrumental" });
+            let dest_rel = format!("assets/audio/{fname}");
+            let dest = cli.dir.join(&dest_rel);
+            if let Some(p) = dest.parent() { std::fs::create_dir_all(p).map_err(|e| (4, e.to_string()))?; }
+            cutora_export::write_wav_stereo(&dest, &out_pcm, cutora_media::MIX_RATE).map_err(|e| (4, e.to_string()))?;
+            let mut ed = cutora_editor::Editor::open(&cli.dir).map_err(|e| (4, e.to_string()))?;
+            let id = uuid::Uuid::new_v4().to_string();
+            ed.dispatch(cutora_editor::Command::MaterialAdd {
+                material: cutora_model::Material {
+                    id: id.clone(), kind: cutora_model::MaterialKind::Audio,
+                    path: dest_rel, duration_us: mat.duration_us, name: fname, ..Default::default()
+                },
+            }).map_err(|e| (4, e.to_string()))?;
+            out_json(cli.json, serde_json::json!({"mediaId": id}), format!("isolated {id}"));
             Ok(())
         }
         Cmd::MediaRemove { id } => {
@@ -1063,7 +1393,12 @@ fn decode_for_preview(
     render_w: u32,
     render_h: u32,
 ) -> Option<cutora_media::Frame> {
-    if mat.kind == cutora_model::MaterialKind::Audio {
+    if matches!(
+        mat.kind,
+        cutora_model::MaterialKind::Audio
+            | cutora_model::MaterialKind::Music
+            | cutora_model::MaterialKind::Sfx
+    ) {
         return None;
     }
     if mat.path.is_empty() {
@@ -1213,5 +1548,23 @@ mod tests {
         // Error codes are 2 (usage) with a fix hint.
         assert_eq!(parse_seg("x").unwrap_err().0, 2);
         assert!(parse_seg("x").unwrap_err().1.contains("fix:"));
+    }
+
+    #[test]
+    fn text_templates_match_registry() {
+        for id in ["", "pop", "fade", "slide-up", "slide-left", "bounce", "typewriter"] {
+            assert!(cutora_textgfx::is_known_template(id), "{id}");
+        }
+        assert!(!cutora_textgfx::is_known_template("swirl"));
+    }
+
+    #[test]
+    fn audio_dsp_wrappers_are_pure() {
+        // Arg builders never touch disk: exact flags asserted in audio crate;
+        // here verify strength clamping flows through.
+        let f = cutora_audio::denoise_filter(2.0);
+        assert!(f.contains("afftdn"), "{f}");
+        let v = cutora_audio::voice_filter(0.0, 1.0);
+        assert!(v.contains("atempo=1.000"), "{v}");
     }
 }

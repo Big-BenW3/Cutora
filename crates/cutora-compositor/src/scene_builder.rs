@@ -82,7 +82,7 @@ where
                     (mat, source_us_for(seg, local_us))
                 };
             let Some((mut frame, generated_alpha)) =
-                generate_frame(track.track_type, seg, mat, src_us, decode, canvas_w, canvas_h)
+                generate_frame(track.track_type, seg, mat, src_us, local_us, decode, canvas_w, canvas_h)
             else {
                 continue;
             };
@@ -157,11 +157,13 @@ fn source_us_for(seg: &Segment, local_us: i64) -> i64 {
 /// Decode or generate the raw frame for one segment (no effects/masks yet).
 /// Returns `None` for audio-only lanes/materials (caller skips the node),
 /// otherwise the frame plus generated coverage alpha for text.
+/// `local_us` drives text entrance templates.
 fn generate_frame<F>(
     track_type: cutora_model::scene::TrackType,
     seg: &Segment,
     mat: Option<&cutora_model::Material>,
     src_us: i64,
+    local_us: i64,
     decode: &F,
     canvas_w: u32,
     canvas_h: u32,
@@ -179,12 +181,17 @@ where
         TrackType::TextManual | TrackType::TextAuto
     );
     if is_text_lane || seg.text.is_some() {
-        let (f, a) = text_frame(seg, mat, canvas_w, canvas_h);
+        let (f, a) = text_frame(seg, mat, canvas_w, canvas_h, local_us);
         Some((f, Some(a)))
     } else if track_type == TrackType::Sticker {
         Some((sticker_frame(seg, canvas_w / 4, canvas_h / 4), None))
     } else if let Some(m) = mat {
-        if m.kind == cutora_model::MaterialKind::Audio {
+        if matches!(
+            m.kind,
+            cutora_model::MaterialKind::Audio
+                | cutora_model::MaterialKind::Music
+                | cutora_model::MaterialKind::Sfx
+        ) {
             return None;
         }
         Some(match decode(seg, m, src_us.max(0)) {
@@ -247,6 +254,7 @@ where
         neighbour,
         mat,
         src_us,
+        tail_local,
         decode,
         canvas_w,
         canvas_h,
@@ -430,17 +438,21 @@ fn f32_to_u8(v: f32) -> u8 {
 }
 
 /// Render a text segment to a full-canvas frame + coverage alpha.
+/// Applies the segment's entrance template (`TextContent.template`) at
+/// `local_us`: typewriter reveals chars, other templates modulate alpha and
+/// shift the block (slide-up/bounce rise, slide-left offset).
 fn text_frame(
     seg: &Segment,
     mat: Option<&cutora_model::Material>,
     canvas_w: u32,
     canvas_h: u32,
+    local_us: i64,
 ) -> (Frame, Vec<u8>) {
     // Text source: segment text > material content > material name.
     let content = seg
         .text
         .as_ref()
-        .map(|t| (t.text.clone(), t.size_px, t.color, t.background, t.align.clone()))
+        .map(|t| (t.text.clone(), t.size_px, t.color, t.background, t.align.clone(), t.template.clone()))
         .or_else(|| {
             mat.filter(|m| m.kind == cutora_model::MaterialKind::Text).map(|m| {
                 (
@@ -449,21 +461,34 @@ fn text_frame(
                     [1.0, 1.0, 1.0, 1.0],
                     [0.0, 0.0, 0.0, 0.0],
                     "center".to_owned(),
+                    String::new(),
                 )
             })
         })
-        .unwrap_or_else(|| ("".to_owned(), 64.0, [1.0, 1.0, 1.0, 1.0], [0.0, 0.0, 0.0, 0.0], "center".to_owned()));
-    let (text, size_px, color, background, align) = content;
+        .unwrap_or_else(|| ("".to_owned(), 64.0, [1.0, 1.0, 1.0, 1.0], [0.0, 0.0, 0.0, 0.0], "center".to_owned(), String::new()));
+    let (raw_text, size_px, color, background, align, template) = content;
+    let template = if cutora_textgfx::is_known_template(&template) { template } else { String::new() };
+    let progress = cutora_textgfx::entrance_progress(local_us);
+    let text = cutora_textgfx::typewriter_reveal(&raw_text, &template, progress);
     let fg = [f32_to_u8(color[0]), f32_to_u8(color[1]), f32_to_u8(color[2])];
     let bg = [f32_to_u8(background[0]), f32_to_u8(background[1]), f32_to_u8(background[2])];
     let bg_opaque = background[3] >= 0.5;
-    let rgb24 = cutora_textgfx::render_text_rgb(&text, canvas_w, canvas_h, fg, bg, &align, size_px);
+    let mut rgb24 = cutora_textgfx::render_text_rgb(&text, canvas_w, canvas_h, fg, bg, &align, size_px);
+    // Template motion: shift pixels (slide-up/bounce rise vertically,
+    // slide-left horizontally). Shift by whole pixels, filling with bg.
+    let (alpha_mul, rise) = cutora_textgfx::alpha_and_rise(&template, progress);
+    let dx = cutora_textgfx::slide_left_offset(&template, progress, canvas_w);
+    let dy = rise as i32;
+    if dx != 0 || dy != 0 {
+        shift_rgb_in_place(&mut rgb24, canvas_w, canvas_h, dx, -dy, bg);
+    }
     // Coverage: nothing when there is no text; opaque everywhere when the
     // background is opaque; text pixels only on a transparent background.
-    let alpha = if text.is_empty() {
+    // Entrance alpha multiplies coverage.
+    let mut alpha = if text.is_empty() {
         vec![0u8; canvas_w as usize * canvas_h as usize]
     } else if bg_opaque {
-        vec![255u8; canvas_w as usize * canvas_h as usize]
+        vec![(alpha_mul * 255.0).round().clamp(0.0, 255.0) as u8; canvas_w as usize * canvas_h as usize]
     } else {
         rgb24
             .chunks_exact(3)
@@ -471,12 +496,63 @@ fn text_frame(
                 if p[0] == bg[0] && p[1] == bg[1] && p[2] == bg[2] {
                     0u8
                 } else {
-                    255u8
+                    (alpha_mul * 255.0).round().clamp(0.0, 255.0) as u8
                 }
             })
             .collect()
     };
+    if dx != 0 || dy != 0 {
+        shift_alpha_in_place(&mut alpha, canvas_w, canvas_h, dx, -dy);
+    }
     (Frame { width: canvas_w, height: canvas_h, rgb24 }, alpha)
+}
+
+/// Shift an RGB24 buffer by (dx, dy) px, filling vacated pixels with `fill`.
+fn shift_rgb_in_place(buf: &mut [u8], w: u32, h: u32, dx: i32, dy: i32, fill: [u8; 3]) {
+    if dx == 0 && dy == 0 {
+        return;
+    }
+    let (w, h) = (w as usize, h as usize);
+    if buf.len() < w * h * 3 {
+        return;
+    }
+    let src = buf.to_vec();
+    for y in 0..h {
+        for x in 0..w {
+            let sx = x as i32 - dx;
+            let sy = y as i32 - dy;
+            let dst = (y * w + x) * 3;
+            if sx >= 0 && sy >= 0 && (sx as usize) < w && (sy as usize) < h {
+                let sbase = (sy as usize * w + sx as usize) * 3;
+                buf[dst..dst + 3].copy_from_slice(&src[sbase..sbase + 3]);
+            } else {
+                buf[dst..dst + 3].copy_from_slice(&fill);
+            }
+        }
+    }
+}
+
+/// Shift a coverage mask by (dx, dy) px, filling with 0.
+fn shift_alpha_in_place(buf: &mut [u8], w: u32, h: u32, dx: i32, dy: i32) {
+    if dx == 0 && dy == 0 {
+        return;
+    }
+    let (w, h) = (w as usize, h as usize);
+    if buf.len() < w * h {
+        return;
+    }
+    let src = buf.to_vec();
+    for y in 0..h {
+        for x in 0..w {
+            let sx = x as i32 - dx;
+            let sy = y as i32 - dy;
+            buf[y * w + x] = if sx >= 0 && sy >= 0 && (sx as usize) < w && (sy as usize) < h {
+                src[sy as usize * w + sx as usize]
+            } else {
+                0
+            };
+        }
+    }
 }
 
 /// Sticker: solid tinted frame (shape detail lives in masks/effects).
@@ -789,5 +865,105 @@ mod tests {
         b.scenes[0].multicam.clear();
         let nodes = build_scene_with(&b, "s1", MediaTime(500_000), &angle_decode);
         assert!(nodes.is_empty());
+    }
+
+    fn text_bundle(template: &str) -> ProjectBundle {
+        let mut b = ProjectBundle::default();
+        b.project.canvas.width = 64;
+        b.project.canvas.height = 32;
+        b.scenes.push(Scene {
+            id: "s1".into(),
+            name: "main".into(),
+            is_main: true,
+            tracks: vec![Track {
+                track_type: TrackType::TextManual,
+                name: "T".into(),
+                segments: vec![Segment {
+                    target: TimeRange { start: 0, duration: 1_000_000 },
+                    text: Some(cutora_model::TextContent {
+                        text: "Hi".into(),
+                        template: template.into(),
+                        ..Default::default()
+                    }),
+                    ..Default::default()
+                }],
+                ..Default::default()
+            }],
+            ..Default::default()
+        });
+        b
+    }
+
+    #[test]
+    fn fade_template_ramps_coverage() {
+        let b = text_bundle("fade");
+        // Entrance start: nearly transparent.
+        let early = build_scene(&b, "s1", MediaTime(10_000));
+        let late = build_scene(&b, "s1", MediaTime(900_000));
+        assert_eq!(early.len(), 1);
+        assert_eq!(late.len(), 1);
+        let ea = early[0].mask_alpha.as_ref().unwrap();
+        let la = late[0].mask_alpha.as_ref().unwrap();
+        let emax: u8 = *ea.iter().max().unwrap();
+        let lmax: u8 = *la.iter().max().unwrap();
+        assert!(emax < lmax, "early max {emax} vs late max {lmax}");
+        assert_eq!(lmax, 255);
+    }
+
+    #[test]
+    fn typewriter_reveals_fewer_chars_early() {
+        let b = text_bundle("typewriter");
+        let early = build_scene(&b, "s1", MediaTime(10_000));
+        let late = build_scene(&b, "s1", MediaTime(900_000));
+        let count_covered = |nodes: &Vec<DrawNode>| -> usize {
+            nodes[0].mask_alpha.as_ref().unwrap().iter().filter(|&&v| v > 0).count()
+        };
+        assert!(count_covered(&early) < count_covered(&late));
+    }
+
+    #[test]
+    fn static_template_is_full_from_head() {
+        let b = text_bundle("");
+        let nodes = build_scene(&b, "s1", MediaTime(10_000));
+        let max: u8 = *nodes[0].mask_alpha.as_ref().unwrap().iter().max().unwrap();
+        assert_eq!(max, 255);
+    }
+
+    #[test]
+    fn music_sfx_materials_skip_video() {
+        for kind in [cutora_model::MaterialKind::Music, cutora_model::MaterialKind::Sfx] {
+            let mut b = ProjectBundle::default();
+            b.project.canvas.width = 8;
+            b.project.canvas.height = 4;
+            b.materials.push(cutora_model::Material {
+                id: "m".into(),
+                kind,
+                path: "assets/audio/x.wav".into(),
+                duration_us: 1_000_000,
+                name: "x".into(),
+                ..Default::default()
+            });
+            b.scenes.push(Scene {
+                id: "s1".into(),
+                name: "main".into(),
+                is_main: true,
+                tracks: vec![Track {
+                    track_type: TrackType::VideoMain,
+                    name: "V".into(),
+                    segments: vec![Segment {
+                        material_id: "m".into(),
+                        target: TimeRange { start: 0, duration: 1_000_000 },
+                        source: Some(TimeRange { start: 0, duration: 1_000_000 }),
+                        ..Default::default()
+                    }],
+                    ..Default::default()
+                }],
+                ..Default::default()
+            });
+            let nodes = build_scene_with(&b, "s1", MediaTime(100_000), &|_, _, _| {
+                panic!("audio-like material must not decode")
+            });
+            assert!(nodes.is_empty());
+        }
     }
 }
