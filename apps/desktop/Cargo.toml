@@ -23,8 +23,15 @@ cutora-editor = { workspace = true }
 cutora-actions = { workspace = true }
 cutora-persist = { workspace = true }
 cutora-gpu = { workspace = true }
+cutora-compositor = { workspace = true }
+cutora-export = { workspace = true }
+cutora-media = { workspace = true }
+cutora-effects = { workspace = true }
+cutora-masks = { workspace = true }
+cutora-audio = { workspace = true }
 tokio = { workspace = true }
 tracing = { workspace = true }
+rfd = "0.15"
 gpui = { version = "0.2.2", optional = true }
 
 [features]

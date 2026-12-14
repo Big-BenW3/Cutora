@@ -45,6 +45,31 @@ pub fn sections_for(track: TrackType) -> Vec<InspectorSection> {
     }
 }
 
+/// Whether a section is advanced-gated (hidden until relevant clip + toggle).
+#[must_use]
+pub fn is_advanced_section(section: InspectorSection) -> bool {
+    matches!(
+        section,
+        InspectorSection::Effect | InspectorSection::Mask | InspectorSection::Speed
+    )
+}
+
+/// Visible sections under progressive disclosure.
+/// Basic sections always show; advanced show when `advanced` is on.
+#[must_use]
+pub fn visible_sections(track: TrackType, advanced: bool) -> Vec<InspectorSection> {
+    sections_for(track)
+        .into_iter()
+        .filter(|s| advanced || !is_advanced_section(*s))
+        .collect()
+}
+
+/// Advanced feature ids gated behind the toggle.
+#[must_use]
+pub fn advanced_features() -> Vec<&'static str> {
+    vec!["optical-flow", "lut", "multicam", "vocal-isolate", "hsl-curves"]
+}
+
 /// One generated widget row.
 #[derive(Debug, Clone, PartialEq)]
 pub struct ParamWidget {
@@ -185,6 +210,17 @@ mod tests {
         ] {
             assert!(!sections_for(lane).is_empty(), "{lane:?}");
         }
+    }
+
+    #[test]
+    fn progressive_disclosure_hides_advanced() {
+        let basic = visible_sections(TrackType::VideoMain, false);
+        assert!(basic.contains(&InspectorSection::Video));
+        assert!(!basic.contains(&InspectorSection::Effect));
+        let full = visible_sections(TrackType::VideoMain, true);
+        assert!(full.contains(&InspectorSection::Effect));
+        assert!(full.contains(&InspectorSection::Mask));
+        assert!(!advanced_features().is_empty());
     }
 
     #[test]

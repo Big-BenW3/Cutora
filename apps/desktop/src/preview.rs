@@ -30,6 +30,28 @@ pub fn clamp_fit(pct: f32) -> f32 {
     pct.clamp(10.0, 400.0)
 }
 
+/// Preview canvas dimensions for an aspect label given a base width.
+/// Pure helper so the transport selector stays headless-tested.
+#[must_use]
+pub fn aspect_dimensions(aspect: &str, base_w: u32) -> (u32, u32) {
+    match aspect {
+        "9:16" => (base_w * 9 / 16.max(1), base_w),
+        "1:1" => (base_w, base_w),
+        "4:3" => (base_w, base_w * 3 / 4.max(1)),
+        _ => (base_w, base_w * 9 / 16.max(1)),
+    }
+}
+
+/// Full transport label `time / duration`.
+#[must_use]
+pub fn transport_label(playhead_us: i64, duration_us: i64, fps: f32) -> String {
+    format!(
+        "{} / {}",
+        timecode_label(playhead_us, fps),
+        timecode_label(duration_us, fps)
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -54,5 +76,13 @@ mod tests {
         assert_eq!(clamp_fit(0.0), 10.0);
         assert_eq!(clamp_fit(9999.0), 400.0);
         assert_eq!(clamp_fit(100.0), 100.0);
+    }
+
+    #[test]
+    fn aspect_and_transport_helpers() {
+        assert_eq!(aspect_dimensions("16:9", 160), (160, 90));
+        assert_eq!(aspect_dimensions("9:16", 90), (50, 90));
+        assert_eq!(aspect_dimensions("1:1", 100), (100, 100));
+        assert_eq!(transport_label(0, 30_000_000, 30.0), "00:00:00 / 00:30:00");
     }
 }

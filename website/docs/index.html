@@ -6,6 +6,9 @@
 <title>Getting started — Cutora Docs</title>
 <meta name="description" content="Install Cutora, make your first video, and understand how desktop, CLI and MCP share one core.">
 <link rel="stylesheet" href="../styles.css">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Germania+One&family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
 </head>
 <body>
 <header class="topbar"><div class="topbar-inner">
@@ -17,7 +20,7 @@
     <a href="desktop.html">Desktop</a>
     <a href="mcp.html">MCP</a>
   </nav>
-  <div class="search"><input placeholder="Search docs…" disabled><button class="theme-btn" onclick="toggleTheme()">◐</button></div>
+  <div class="search"><input id="docs-search" placeholder="Search docs…  ( / )" autocomplete="off" aria-label="Search docs"><button class="theme-btn" onclick="toggleTheme()">◐</button></div>
 </div></header>
 <input type="checkbox" id="nav-toggle">
 <div class="layout">
@@ -53,14 +56,31 @@
 
   <h2 id="install">Installation</h2>
   <ol class="steps">
-    <li><b>Build the workspace</b> (Rust 1.85+):
-<pre><code>cd Cutora
+    <li><b>Pick your OS</b> — same Rust workspace everywhere, FFmpeg 8.1.3 ships beside the binaries:
+      <div id="install-windows" style="margin-top:10px"><b>Windows</b> (PowerShell):
+<pre><code>git clone https://github.com/Big-BenW3/Cutora.git
+cd Cutora
+cargo build --release
+# binaries land in target\release\:
+#   cutora.exe  ·  cutora-mcp.exe  ·  cutora-desktop.exe
+# desktop (needs a display + GPU toolchain):
+cargo run -p cutora-desktop --features gui</code></pre></div>
+      <div id="install-macos" style="margin-top:10px"><b>macOS</b> (Terminal):
+<pre><code>git clone https://github.com/Big-BenW3/Cutora.git
+cd Cutora
 cargo build --release
 # binaries land in target/release/:
-#   cutora        — the CLI
-#   cutcut-mcp    — the MCP server</code></pre></li>
-    <li><b>Launch the desktop</b> (needs a display + GPU toolchain):
-<pre><code>cargo run -p cutora-desktop --features gui</code></pre></li>
+#   cutora  ·  cutora-mcp  ·  cutora-desktop
+# desktop (needs a display + GPU toolchain):
+cargo run -p cutora-desktop --features gui</code></pre></div>
+      <div id="install-linux" style="margin-top:10px"><b>Linux</b> (bash):
+<pre><code>git clone https://github.com/Big-BenW3/Cutora.git
+cd Cutora
+cargo build --release
+# binaries land in target/release/:
+#   cutora  ·  cutora-mcp  ·  cutora-desktop
+# desktop (needs a display + GPU toolchain, X11/Wayland):
+cargo run -p cutora-desktop --features gui</code></pre></div></li>
     <li><b>Check your environment:</b>
 <pre><code>cutora doctor
 # project: ok | tracks: ok | ffmpeg: ok | gpu: ok
@@ -126,5 +146,6 @@ MCP (server)   ──┘                                  ▲ undo stack ▲</co
     el.setAttribute('data-theme',order[(order.indexOf(el.getAttribute('data-theme'))+1)%order.length]);
   }
 </script>
+<script src="docs.js"></script>
 </body>
 </html>

@@ -6,6 +6,9 @@
 <title>Desktop — Cutora Docs</title>
 <meta name="description" content="Tour the Cutora desktop window: material panel, preview, inspector, timeline, keyboard shortcuts and editing flows.">
 <link rel="stylesheet" href="../styles.css">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Germania+One&family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
 </head>
 <body>
 <header class="topbar"><div class="topbar-inner">
@@ -17,7 +20,7 @@
     <a href="desktop.html" class="active">Desktop</a>
     <a href="mcp.html">MCP</a>
   </nav>
-  <div class="search"><input placeholder="Search docs…" disabled><button class="theme-btn" onclick="toggleTheme()">◐</button></div>
+  <div class="search"><input id="docs-search" placeholder="Search docs…  ( / )" autocomplete="off" aria-label="Search docs"><button class="theme-btn" onclick="toggleTheme()">◐</button></div>
 </div></header>
 <input type="checkbox" id="nav-toggle">
 <div class="layout">
@@ -117,5 +120,6 @@
 </div>
 <footer>Cut<span>o</span>ra docs · desktop + CLI + MCP over one Rust core</footer>
 <script>function toggleTheme(){const el=document.documentElement;const o=['auto','light','dark'];el.setAttribute('data-theme',o[(o.indexOf(el.getAttribute('data-theme'))+1)%o.length]);}</script>
+<script src="docs.js"></script>
 </body>
 </html>

@@ -3,250 +3,370 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Cutora — Free timeline video editor (desktop + CLI + MCP)</title>
-<meta name="description" content="Cutora is a free timeline video editor. Desktop app, headless CLI, and MCP server over one Rust core. No paywall. No credits. Works offline.">
-<style>
-  :root{
-    --bg:#FFFFFF; --fg:#1A1A1A; --muted:#71717A;
-    --primary:#E6007A; --accent:#E6007A;
-    --secondary:#F3E8FF; --border:#D4D4D8; --input:#FFFFFF;
-    --destructive:#E11D48; --code-bg:#F5F5F7; --card:#FAFAFA;
-  }
-  [data-theme="dark"]{
-    --bg:#0A0A0B; --fg:#F5F5F7; --muted:#A1A1AA;
-    --primary:#FF2D9A; --accent:#FF2D9A;
-    --secondary:#4C1D6E; --border:#2A2A2E; --input:#1A1A1A;
-    --destructive:#F43F5E; --code-bg:#141416; --card:#111113;
-  }
-  @media (prefers-color-scheme: dark){
-    [data-theme="auto"]{
-      --bg:#0A0A0B; --fg:#F5F5F7; --muted:#A1A1AA;
-      --primary:#FF2D9A; --accent:#FF2D9A;
-      --secondary:#4C1D6E; --border:#2A2A2E; --input:#1A1A1A;
-      --destructive:#F43F5E; --code-bg:#141416; --card:#111113;
-    }
-  }
-  *{box-sizing:border-box}
-  body{margin:0;font:16px/1.6 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;background:var(--bg);color:var(--fg)}
-  header.top{position:sticky;top:0;z-index:10;background:var(--bg);border-bottom:1px solid var(--border)}
-  nav{max-width:1000px;margin:0 auto;padding:12px 20px;display:flex;gap:16px;align-items:center;flex-wrap:wrap}
-  .logo{font-weight:800;font-size:20px;letter-spacing:.5px}
-  .logo span{color:var(--primary)}
-  nav a{color:var(--fg);text-decoration:none;font-size:14px}
-  nav a:hover{color:var(--primary)}
-  .theme-btn{margin-left:auto;border:1px solid var(--border);background:var(--input);color:var(--fg);border-radius:8px;padding:6px 12px;cursor:pointer;font-size:13px}
-  main{max-width:1000px;margin:0 auto;padding:32px 20px 80px}
-  .hero{padding:48px 0 32px;text-align:center}
-  .hero h1{font-size:42px;line-height:1.15;margin:0 0 12px}
-  .hero h1 span{color:var(--primary)}
-  .hero p{color:var(--muted);max-width:640px;margin:0 auto 24px}
-  .btn{display:inline-block;padding:12px 24px;border-radius:10px;text-decoration:none;font-weight:700;margin:4px}
-  .btn.primary{background:var(--primary);color:#fff}
-  .btn.ghost{border:1px solid var(--border);color:var(--fg)}
-  .badges{margin:20px 0;display:flex;gap:8px;justify-content:center;flex-wrap:wrap}
-  .badge{border:1px solid var(--border);border-radius:999px;padding:4px 12px;font-size:13px;color:var(--muted)}
-  .badge b{color:var(--primary)}
-  section{margin-top:56px}
-  h2{font-size:28px;margin:0 0 8px}
-  h2 span{color:var(--primary)}
-  h3{font-size:19px;margin:28px 0 8px}
-  p.sub{color:var(--muted);margin-top:0}
-  .grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:12px;margin-top:16px}
-  .card{background:var(--card);border:1px solid var(--border);border-radius:12px;padding:16px}
-  .card h4{margin:0 0 6px;font-size:16px}
-  .card p{margin:0;font-size:14px;color:var(--muted)}
-  table{width:100%;border-collapse:collapse;font-size:14px;margin-top:12px}
-  th,td{text-align:left;padding:8px 10px;border-bottom:1px solid var(--border);vertical-align:top}
-  th{color:var(--muted);font-weight:600}
-  code{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:13px}
-  pre{background:var(--code-bg);border:1px solid var(--border);border-radius:10px;padding:14px;overflow:auto}
-  pre code{font-size:13px}
-  .kbd{border:1px solid var(--border);border-bottom-width:2px;border-radius:6px;padding:1px 7px;font-size:13px;background:var(--input)}
-  .note{border-left:3px solid var(--primary);padding:8px 14px;margin:16px 0;color:var(--muted);font-size:14px}
-  .layout{border:1px solid var(--border);border-radius:12px;overflow:hidden;margin-top:16px;font-size:13px}
-  .layout .bar{background:var(--code-bg);border-bottom:1px solid var(--border);padding:8px 12px}
-  .layout .row{display:flex;border-top:1px solid var(--border)}
-  .layout .cell{padding:12px;border-right:1px solid var(--border);flex:1}
-  .layout .cell:last-child{border-right:0}
-  .tl{padding:10px 12px;color:var(--muted)}
-  footer{border-top:1px solid var(--border);margin-top:64px;padding:24px 0;color:var(--muted);font-size:14px;text-align:center}
-  footer span{color:var(--primary)}
-</style>
+<title>Cutora: Free timeline video editor (desktop + CLI + MCP)</title>
+<meta name="description" content="Cutora is a free, open-source timeline video editor. One Rust core drives a desktop app, a headless CLI, and an MCP server your AI agent can drive. No paywall. No credits. Works offline.">
+<meta property="og:title" content="Cutora: Free timeline video editor">
+<meta property="og:description" content="Desktop app + headless CLI + MCP server over one Rust core. Trim, grade, transcribe, export 4K, free.">
+<meta property="og:type" content="website">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Germania+One&family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="site.css">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Cpath fill='%23FF2D9A' d='M33 9H72L92 21 72 35H46C32 35 24 41 24 50S32 65 46 65H88V82C88 90 82 93 74 93H38C20 93 10 80 10 62V38C10 20 19 9 33 9Z'/%3E%3Cpath fill='%23fff' d='M47 39 66 50 47 61Z'/%3E%3C/svg%3E">
 </head>
 <body>
+
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <defs>
+    <linearGradient id="cut-g1" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#ff1fa8"/><stop offset=".55" stop-color="#e0158f"/><stop offset="1" stop-color="#8a1fc4"/>
+    </linearGradient>
+    <symbol id="cut-mark" viewBox="0 0 100 100">
+      <path fill="url(#cut-g1)" fill-rule="evenodd" d="M33 9H72L92 21 72 35H46C32 35 24 41 24 50S32 65 46 65H88V82C88 90 82 93 74 93H38C20 93 10 80 10 62V38C10 20 19 9 33 9Z"/>
+      <path fill="#fff" d="M47 39 66 50 47 61Z"/>
+    </symbol>
+    <symbol id="i-win" viewBox="0 0 24 24"><rect x="3" y="4" width="8" height="8" rx="1" fill="currentColor"/><rect x="13" y="4" width="8" height="8" rx="1" fill="currentColor"/><rect x="3" y="13" width="8" height="8" rx="1" fill="currentColor"/><rect x="13" y="13" width="8" height="8" rx="1" fill="currentColor"/></symbol>
+    <symbol id="i-mac" viewBox="0 0 24 24"><path d="M12 3c-4.5 1.2-7 4.3-7 9 0 4.2 2.6 7.4 5.4 7.4 1 0 1.4-.6 2.6-.6s1.5.6 2.6.6c2.8 0 5.4-3.2 5.4-7.4 0-4.7-2.5-7.8-7-9-.4 1-1 1.7-2 1.7s-1.6-.7-2-1.7Zm0 0c.3-1.2 1.2-2 2.5-2-.2 1.3-1.1 2.1-2.5 2Z" fill="currentColor"/></symbol>
+    <symbol id="i-linux" viewBox="0 0 24 24"><ellipse cx="12" cy="8" rx="4.5" ry="5" fill="#FFFFFF"/><ellipse cx="12" cy="14" rx="6" ry="7" fill="#FFFFFF"/><ellipse cx="12" cy="15.2" rx="3.6" ry="4.4" fill="#1A1A22"/><circle cx="10.2" cy="7" r=".95" fill="#1A1A22"/><circle cx="13.8" cy="7" r=".95" fill="#1A1A22"/><path d="M11 9.5h2l-1 1.6z" fill="#FFB300"/></symbol>
+    <symbol id="i-gh" viewBox="0 0 24 24"><path d="M9 19c-4 1.5-4-2-6-2m12 4v-3.5c0-1 .1-1.4-.5-2 2.8-.3 5.5-1.4 5.5-6 0-1.2-.4-2.3-1.2-3.2.3-.9.3-2.2-.1-3.1 0 0-1-.3-3.4 1.3a11.7 11.7 0 0 0-6.2 0C6.7 2.7 5.7 3 5.7 3c-.4.9-.4 2.2-.1 3.1A4.7 4.7 0 0 0 4.5 9.3c0 4.6 2.7 5.7 5.5 6-.6.6-.6 1.2-.5 2V21" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+    <symbol id="i-copy" viewBox="0 0 24 24"><rect x="8" y="8" width="12" height="12" rx="2" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2" fill="none" stroke="currentColor" stroke-width="1.8"/></symbol>
+    <symbol id="i-play" viewBox="0 0 24 24"><path d="M7 4v16l13-8z" fill="currentColor"/></symbol>
+    <symbol id="i-term" viewBox="0 0 24 24"><path d="m5 8 5 4-5 4M13 17h6" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+    <symbol id="i-scis" viewBox="0 0 24 24"><circle cx="6" cy="6" r="3" fill="none" stroke="currentColor" stroke-width="1.8"/><circle cx="6" cy="18" r="3" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M20 4 8.1 15.9M14.5 14.5 20 20M8.1 8.1 12 12" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></symbol>
+    <symbol id="i-spark" viewBox="0 0 24 24"><path d="M12 3v4M12 17v4M3 12h4M17 12h4M5.6 5.6l2.8 2.8M15.6 15.6l2.8 2.8M18.4 5.6l-2.8 2.8M8.4 15.6l-2.8 2.8" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></symbol>
+    <symbol id="i-type" viewBox="0 0 24 24"><path d="M4 7V4h16v3M9 20h6M12 4v16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></symbol>
+    <symbol id="i-trans" viewBox="0 0 24 24"><path d="M4 4l16 16M20 4 4 20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></symbol>
+    <symbol id="i-wave" viewBox="0 0 24 24"><path d="M3 10v4M7 6v12M11 9v6M15 4v16M19 8v8" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></symbol>
+    <symbol id="i-dl" viewBox="0 0 24 24"><path d="M12 4v11M7 11l5 5 5-5M4 20h16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+    <symbol id="i-chev" viewBox="0 0 24 24"><path d="M6 9l6 6 6-6" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+    <symbol id="i-bot" viewBox="0 0 24 24"><rect x="4" y="8" width="16" height="10" rx="3" fill="none" stroke="currentColor" stroke-width="1.8"/><circle cx="9" cy="13" r="1.2" fill="currentColor"/><circle cx="15" cy="13" r="1.2" fill="currentColor"/><path d="M12 8V4M8 4h8" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></symbol>
+    <symbol id="i-core" viewBox="0 0 24 24"><path d="M12 2 3 7v10l9 5 9-5V7z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/><path d="M12 22V12M3 7l9 5 9-5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/></symbol>
+    <symbol id="i-chk" viewBox="0 0 24 24"><path d="M5 12l5 5 9-10" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+  </defs>
+</svg>
+
 <header class="top">
-  <nav>
-    <div class="logo">Cut<span>o</span>ra</div>
-    <a href="#features">Features</a>
-    <a href="docs/">Docs</a>
-    <a href="#cli">CLI</a>
-    <a href="#desktop">Desktop</a>
-    <a href="#mcp">MCP</a>
-    <a href="#install">Install</a>
-    <button class="theme-btn" onclick="toggleTheme()" title="Toggle light / dark">◐ Theme</button>
-  </nav>
-</header>
-<main>
-  <div class="hero">
-    <h1>Free timeline video editing.<br><span>No paywall. No credits.</span></h1>
-    <p>Cutora has the classic timeline-editor layout — lanes, preview, inspector, export — but every button and every export quality works for free. One Rust core drives three surfaces: a desktop app, a headless CLI, and an MCP server your AI agent can drive while you watch.</p>
-    <a class="btn primary" href="docs/">Read the docs</a>
-    <a class="btn ghost" href="#cli">Read the CLI docs</a>
-    <div class="badges">
-      <div class="badge"><b>V1</b>&nbsp;desktop + CLI + MCP</div>
-      <div class="badge">MP4 / WebM, 720p → 4K</div>
-      <div class="badge">Works offline</div>
-      <div class="badge">Draft import</div>
+  <div class="top-inner">
+    <a class="brand" href="#top" aria-label="Cutora home">
+      <svg width="26" height="26" viewBox="0 0 100 100" aria-hidden="true"><use href="#cut-mark"/></svg>
+      <span class="brand-name">Cut<em>o</em>ra</span>
+    </a>
+    <nav aria-label="Sections">
+      <a href="#how">How it works</a>
+      <a href="#features">Features</a>
+      <a href="#developers">Developers</a>
+      <a href="#faq">FAQ</a>
+    </nav>
+    <div class="top-right">
+      <a class="docs-btn" href="docs/">Docs</a>
+      <a class="icon-btn" href="https://github.com/Big-BenW3/Cutora" aria-label="GitHub repository" title="GitHub">
+        <svg><use href="#i-gh"/></svg>
+      </a>
+      <button class="theme-btn" onclick="toggleTheme()" title="Toggle theme" aria-label="Toggle theme">◐</button>
     </div>
   </div>
+</header>
 
-  <section id="features">
-    <h2>What you get <span>.</span></h2>
-    <p class="sub">V1 scope. Desktop, CLI and MCP share one core, so a feature added once appears everywhere.</p>
-    <div class="grid">
-      <div class="card"><h4>Timeline editing</h4><p>Lanes for main / overlay / text / audio / sticker / effect. Trim, split, move, delete, copy, ripple close-gap, magnet snap, zoom.</p></div>
-      <div class="card"><h4>Keyframes everywhere</h4><p>Every registered property animates (number, color, discrete) with line / bezier / hold curves.</p></div>
-      <div class="card"><h4>Effects + masks</h4><p>Gaussian blur, bloom, LUT/HSL/curves/wheels, chroma key, masks (circle → star) with feather.</p></div>
-      <div class="card"><h4>Text + captions</h4><p>Titles, stickers, SRT import, local transcription path (no cloud).</p></div>
-      <div class="card"><h4>Export MP4/WebM</h4><p>Low → very-high quality ladder, progress + cancel, partial output deleted on cancel.</p></div>
-      <div class="card"><h4>Undo everywhere</h4><p>Click, typed command, or AI edit — one Ctrl+Z pops the same stack. Autosave + .bak, kill-safe.</p></div>
-    </div>
-  </section>
-
-  <section id="install">
-    <h2>Install <span>.</span></h2>
-    <p class="sub">One language (Rust), one workspace. FFmpeg 8.1.3 shared libs + fonts ship beside the binary.</p>
-<pre><code>cd Cutora
-cargo build --release
-# binaries: target/release/cutora  target/release/cutcut-mcp
-# desktop (needs a display + GPU toolchain):
-cargo run -p cutora-desktop --features gui</code></pre>
-    <div class="note">Doctor checks everything: <code>cutora doctor</code> reports project files, ffmpeg presence (<code>moon run media:setup</code> or install ffmpeg), and GPU availability with fix hints.</div>
-  </section>
-
-  <section id="cli">
-    <h2>CLI reference <span>.</span></h2>
-    <p class="sub">Same brain as desktop and MCP, headless. <code>--json</code> for programs. Exit codes: <code>0</code> ok · <code>2</code> usage · <code>3</code> media-missing · <code>4</code> export-failed.</p>
-<pre><code>cutora new "Episode 01" --shape 9:16 --fps 30
-cutora open
-cutora import ./clip.mp4                 # copies to assets/, registers mediaId
-cutora list --json
-cutora trim &lt;id&gt; --start 6.5s --end 9.5s   # also: 250ms, 9000us, 12f@30, 00:00:07:12
-cutora split &lt;id&gt; --at 7s
-cutora move &lt;id&gt; --to 12s [--track &lt;lane&gt;]
-cutora delete &lt;id&gt; [--ripple]  |  cutora undo  |  cutora redo
-cutora keyframe-set --clip &lt;id&gt; --prop transform.x --at 2s --value 0.5
-cutora preview --at 5s --width 540 --out frame.png
-cutora export --out ep01.mp4 --format mp4 --quality high --wait --stream
-cutora draft-import ./draft_content.json   # timeline draft -&gt; Cutora job
-cutora doctor</code></pre>
-    <h3>Export progress (NDJSON)</h3>
-<pre><code>{"pct":12.0,"eta_s":40.0}
-{"pct":55.0,"eta_s":18.0}
-{"status":"complete","output":".../ep01.mp4"}</code></pre>
-  </section>
-
-  <section id="desktop">
-    <h2>Desktop <span>.</span></h2>
-    <p class="sub">Native-feeling GPUI window. Top: browser | preview | inspector. Bottom: full-width timeline. Classic lane-based muscle memory transfers; the visual tokens are ours (white + magenta light, black + magenta dark).</p>
-    <div class="layout">
-      <div class="bar">≡&nbsp; project name &nbsp;&nbsp; undo redo &nbsp;&nbsp; save state &nbsp;&nbsp; <b style="color:var(--primary)">Export ▶</b></div>
-      <div class="row">
-        <div class="cell"><b>Material</b><br>Media · Audio · Text · Stickers · Effects · Moves · Filters · Fix</div>
-        <div class="cell"><b>Preview</b><br>canvas 1080×1920 · ▶ ⏸ · fit % · 9:16|16:9|1:1 · 00:05</div>
-        <div class="cell"><b>Inspector</b><br>selection-driven: Video · Audio · Text · Effect · Mask · Speed</div>
+<main id="top">
+<!-- ================= HERO ================= -->
+<section class="hero" aria-label="Cutora intro">
+  <canvas id="hero-bg" aria-hidden="true"></canvas>
+  <div class="hero-veil" aria-hidden="true"></div>
+  <div class="hero-inner">
+    <h1 class="vh">Cutora — free timeline video editor</h1>
+    <p class="tagline hrv h0">Edit video like you mean it<br>Free forever, yours to keep</p>
+    <div class="hero-actions hrv h1">
+      <div class="copybox" role="group" aria-label="Try the CLI">
+        <code id="quick-cmd">cutora new "Ep 01"</code>
+        <button data-copy="#quick-cmd" aria-label="Copy CLI command">
+          <svg><use href="#i-copy"/></svg><span>Copy</span>
+        </button>
       </div>
-      <div class="tl"><b>Timeline</b> — magnet · ripple · scissors · zoom &nbsp;|&nbsp; MAIN / TXT / AUD lanes with keyframe dots · white playhead</div>
+      <div class="dl-wrap">
+        <a class="btn primary dl-main" href="docs/#install-windows">
+          <svg><use href="#i-win"/></svg>Download for Windows
+        </a>
+        <button class="btn primary dl-arrow" id="dl-arrow" aria-haspopup="true" aria-expanded="false" aria-controls="dl-menu" aria-label="More download options">
+          <svg><use href="#i-chev"/></svg>
+        </button>
+        <div class="dl-menu" id="dl-menu" role="menu" hidden>
+          <small>Also available for</small>
+          <a href="docs/#install-macos" role="menuitem"><svg><use href="#i-mac"/></svg>macOS</a>
+          <a href="docs/#install-linux" role="menuitem"><svg><use href="#i-linux"/></svg>Linux</a>
+        </div>
+      </div>
     </div>
-    <h3>Keyboard</h3>
-    <table>
-      <tr><th>Keys</th><th>Action</th></tr>
-      <tr><td><span class="kbd">Space</span> / <span class="kbd">J</span><span class="kbd">K</span><span class="kbd">L</span></td><td>Play / pause / shuttle</td></tr>
-      <tr><td><span class="kbd">S</span> or <span class="kbd">Ctrl</span>+<span class="kbd">B</span></td><td>Split selected clip at playhead</td></tr>
-      <tr><td><span class="kbd">,</span> / <span class="kbd">.</span></td><td>Step one frame</td></tr>
-      <tr><td><span class="kbd">Ctrl</span>+<span class="kbd">D</span></td><td>Duplicate clip</td></tr>
-      <tr><td><span class="kbd">Ctrl</span>+<span class="kbd">Z</span> / <span class="kbd">Ctrl</span>+<span class="kbd">Y</span></td><td>Undo / redo (same stack as CLI + AI)</td></tr>
-      <tr><td><span class="kbd">Delete</span></td><td>Delete (ripple closes the gap when enabled)</td></tr>
-    </table>
-    <h3>Flows</h3>
-    <p><b>First vertical video:</b> New (9:16) → Import → drag to MAIN → trim edges → split at 7s → Text → music at volume 0.3 + 1s fade → Play → Export High MP4.<br>
-    <b>Blur + grow:</b> click clip → Effects → blur → diamond ON at size 1.0 → +2s size 1.5 → dots appear, preview resolves per frame.<br>
-    <b>Fix a mistake:</b> <span class="kbd">Ctrl</span>+<span class="kbd">Z</span> — works for clicks, typed commands, and AI edits alike. Autosave every 2s; killing mid-save reopens the last good version.</p>
-  </section>
+    <p class="hero-note hrv h2">Rust 1.85+ · FFmpeg 8.1.3 (LGPL subprocess) · MIT licensed</p>
+  </div>
+</section>
 
-  <section id="mcp">
-    <h2>MCP server <span>.</span></h2>
-    <p class="sub"><code>cutcut-mcp</code> exposes the same actions to Claude / Codex / Cursor over stdio JSON-RPC (LSP-style framing). One process = one job folder = one session; the desktop watches the same folder, so AI edits appear live.</p>
-<pre><code># stdio (default) — point the MCP client at this command:
-cutcut-mcp --dir ./ep01
-# allow writes without per-call confirmation (client takes responsibility):
-cutcut-mcp --dir ./ep01 --write-always</code></pre>
-    <h3>Resources</h3>
-    <table>
-      <tr><th>URI</th><th>What</th></tr>
-      <tr><td><code>opencut://project</code></td><td>Project identity + canvas + duration</td></tr>
-      <tr><td><code>opencut://project/scenes/{id}</code></td><td>One timeline tab</td></tr>
-      <tr><td><code>opencut://media/{id}</code></td><td>One store-room asset</td></tr>
-    </table>
-    <h3>Read tools (always on)</h3>
-    <table>
-      <tr><th>Tool</th><th>Returns</th></tr>
-      <tr><td><code>timeline_get</code></td><td>Lanes + clips with ids and ranges</td></tr>
-      <tr><td><code>element_get</code></td><td>Full segment + material + keyframes</td></tr>
-      <tr><td><code>playhead_get / playhead_set</code></td><td>Session playhead (view-only)</td></tr>
-      <tr><td><code>media_list</code> / <code>effect_list</code> / <code>keyframe_list</code></td><td>Catalogues for the next write</td></tr>
-      <tr><td><code>preview_render_frame</code></td><td>PNG file path (not inline) — open only frames you need</td></tr>
-      <tr><td><code>export_status</code> / <code>doctor</code> / <code>checkpoint_create</code></td><td>Job progress, env checks, restore points</td></tr>
-    </table>
-    <h3>Write tools (confirm-gated, undoable)</h3>
-    <table>
-      <tr><th>Tool</th><th>Effect</th></tr>
-      <tr><td><code>element_add / element_delete / element_trim / element_split / element_move</code></td><td>Timeline ops (trim accepts head+tail in one undo step)</td></tr>
-      <tr><td><code>track_add / track_remove</code></td><td>Lane management (main lane protected)</td></tr>
-      <tr><td><code>effect_apply / effect_remove</code></td><td>Validated against the effect catalogue</td></tr>
-      <tr><td><code>keyframe_set / keyframe_clear</code></td><td>Per-property animation points</td></tr>
-      <tr><td><code>media_import</code> / <code>export_start / export_cancel</code></td><td>Copy into assets; encode with progress; cancel deletes partials</td></tr>
-      <tr><td><code>checkpoint_restore / undo / redo</code></td><td>Same stack as desktop Ctrl+Z</td></tr>
-    </table>
-    <h3>Confirm flow</h3>
-<pre><code>// 1. agent calls element_trim {id, start:"1s"}  →
-// 2. server replies error 4001 {confirm_token:"confirm-7",
-//      summary:"trim clip abc… start=1s"}        (nothing mutated)
-// 3. user approves → agent re-calls with confirm_token
-// 4. server executes, returns {undo_id: 42}</code></pre>
-    <div class="note">Safety: headless sessions never raise modals — every failure is <code>{cause, fix}</code>. Draft <code>C:\…</code> paths and <code>../../</code> imports are stripped to placeholders/inside-assets by construction. Batch work starts from a checkpoint; one restore rolls everything back.</div>
-  </section>
+<!-- ================= APP PREVIEW ================= -->
+<section class="section dash-sec" id="app" aria-label="Cutora desktop app preview">
+  <span class="eyebrow2 rv">The app</span>
+  <h2 class="sec-title rv">This is Cutora running</h2>
+  <p class="sec-sub rv">The real workspace: media on the left, preview in the middle, inspector on the right, timeline below. Everything you see edits through the same core as the CLI.</p>
+  <div class="dash-tilt rv">
+    <div class="dash-3d" id="dash-3d" aria-hidden="true">
+      <div class="dash-glare" id="dash-glare"></div>
+      <div class="dash-title rv">
+        <span class="tdots"><i></i><i></i><i></i></span>
+        <span class="dproj">My Project — Cutora</span>
+        <span class="dbtn">Export</span>
+      </div>
+      <div class="dash-body">
+        <div class="dash-rail rv d1">
+          <span class="on"><svg><use href="#i-img"/></svg></span>
+          <span><svg><use href="#i-music"/></svg></span>
+          <span><svg><use href="#i-type"/></svg></span>
+          <span><svg><use href="#i-spark"/></svg></span>
+          <span><svg><use href="#i-trans"/></svg></span>
+        </div>
+        <div class="dash-media rv d1">
+          <div class="dash-drop">Drop files here</div>
+          <div class="dash-grid">
+            <span style="--g:linear-gradient(135deg,#3b0f6e,#a3157e)">00:12</span>
+            <span style="--g:linear-gradient(135deg,#2b0a5a,#ff1fa8)">00:08</span>
+            <span style="--g:linear-gradient(135deg,#5a2a9a,#ff7ab8)">00:15</span>
+            <span style="--g:linear-gradient(135deg,#123a6e,#4fb6ff)">00:21</span>
+            <span style="--g:linear-gradient(135deg,#6e0f3b,#ff5f6e)">00:05</span>
+            <span style="--g:linear-gradient(135deg,#0f4a3a,#2ecc8f)">00:30</span>
+          </div>
+        </div>
+        <div class="dash-prev rv d2">
+          <div class="dash-canvas"><span class="dash-play">▶</span></div>
+          <div class="dash-transport"><i></i><i></i><i></i><b>00:00:07:12</b></div>
+        </div>
+        <div class="dash-insp rv d2">
+          <div class="dash-sec-t">Transform</div>
+          <div class="dash-slider"><i style="--w:70%"></i></div>
+          <div class="dash-sec-t">Blend</div>
+          <div class="dash-slider"><i style="--w:100%"></i></div>
+          <div class="dash-swatches"><i></i><i></i><i></i><i></i></div>
+        </div>
+      </div>
+      <div class="dash-tl rv d3">
+        <div class="dash-ruler"><span style="left:6%">00:00</span><span style="left:33%">00:05</span><span style="left:60%">00:10</span><span style="left:87%">00:15</span></div>
+        <div class="dash-lane"><span class="dash-clip" style="left:4%;right:44%"></span><span class="dash-clip b" style="left:60%;right:6%"></span><span class="dash-ph"></span></div>
+        <div class="dash-lane audio"><i style="height:30%"></i><i style="height:65%"></i><i style="height:45%"></i><i style="height:80%"></i><i style="height:55%"></i><i style="height:70%"></i><i style="height:38%"></i><i style="height:62%"></i><i style="height:48%"></i><i style="height:75%"></i><i style="height:52%"></i><i style="height:66%"></i></div>
+      </div>
+    </div>
+  </div>
+</section>
 
-  <section id="security">
-    <h2>Security notes <span>.</span></h2>
-    <table>
-      <tr><th>Risk</th><th>Handling</th></tr>
-      <tr><td>Hostile draft file with absolute paths</td><td>Importer keeps ids only; path-like refs are dropped with a warning, never read/copied/executed</td></tr>
-      <tr><td><code>../../etc/passwd</code> import</td><td>Only the final filename is kept; destination is always inside <code>assets/&lt;kind&gt;/</code></td></tr>
-      <tr><td>Malformed decoder frame</td><td>Compositor returns a typed error instead of panicking in the render path</td></tr>
-      <tr><td>Agent runaway writes</td><td>Confirm-gating + session checkpoint + undo stack shared with the user</td></tr>
-      <tr><td>Partial export on cancel/crash</td><td>Cancelled jobs delete the partial file; atomic saves never leave half-written JSON</td></tr>
-    </table>
-  </section>
+<!-- ================= HOW IT WORKS ================= -->
+<section class="section" id="how" aria-label="How it works">
+  <span class="eyebrow2 rv">Workflow</span>
+  <h2 class="sec-title rv">From clip to cut in five steps</h2>
+  <p class="sec-sub rv">Scroll: each step lights up as the preview follows along. Two panels, one story: what you do, and what gets rendered.</p>
+  <div class="how-grid">
+    <div class="how-visual" aria-hidden="true">
+      <div class="shot" data-shot="1">
+        <span class="shot-tag">Step 1 · Import</span>
+        <h3>Drop it in</h3>
+        <p>Files land in <b>assets/</b> with relative paths, so the folder stays portable.</p>
+        <div class="mock">
+          <div class="bar"><i style="--w:34%"></i></div>
+          <div class="chips"><span class="chip hot">clip.mp4</span><span class="chip">voice.wav</span><span class="chip">cover.png</span></div>
+        </div>
+      </div>
+      <div class="shot" data-shot="2">
+        <span class="shot-tag">Step 2 · Timeline</span>
+        <h3>Cut with confidence</h3>
+        <p>Trim, split, move. Overlaps are rejected, never silently shifted.</p>
+        <div class="mock">
+          <div class="lane"><span class="clip" style="left:4%;right:38%"></span><span class="sweep" aria-hidden="true"></span></div>
+          <div class="lane"><span class="clip" style="left:56%;right:8%"></span></div>
+        </div>
+      </div>
+      <div class="shot" data-shot="3">
+        <span class="shot-tag">Step 3 · Look</span>
+        <h3>Grade it like film</h3>
+        <p>Exposure, HSL curves, 3D LUTs, denoise. Every param validated and clamped.</p>
+        <div class="mock">
+          <div class="bar"><i style="--w:72%"></i></div>
+          <div class="bar"><i style="--w:48%"></i></div>
+          <div class="chips"><span class="chip hot">film.cube</span><span class="chip">sat curve</span></div>
+        </div>
+      </div>
+      <div class="shot" data-shot="4">
+        <span class="shot-tag">Step 4 · Words</span>
+        <h3>Captions that keep up</h3>
+        <p>SRT import or local whisper transcription into word-timed clips.</p>
+        <div class="mock">
+          <div class="chips"><span class="chip hot">"hello world" 1.0-1.5s</span><span class="chip">"let's cut" 1.6-2.0s</span><span class="chip">karaoke ✓</span></div>
+        </div>
+      </div>
+      <div class="shot" data-shot="5">
+        <span class="shot-tag">Step 5 · Ship</span>
+        <h3>Export and walk away</h3>
+        <p>MP4/WebM up to 8K, audio muxed, progress streamed. Cancel deletes partials.</p>
+        <div class="mock">
+          <div class="bar"><i style="--w:100%"></i></div>
+          <div class="chips"><span class="chip hot">ep01.mp4</span><span class="chip">1080p · high</span></div>
+        </div>
+      </div>
+    </div>
+    <div class="how-steps">
+      <article class="step" data-step="1">
+        <span class="step-num">1</span>
+        <h3>Import</h3>
+        <p><code>cutora import ./clip.mp4</code> copies media into <code>assets/</code> and registers it. Traversal-safe by construction: only the filename survives.</p>
+      </article>
+      <article class="step" data-step="2">
+        <span class="step-num">2</span>
+        <h3>Edit on the timeline</h3>
+        <p><code>cutora trim &lt;id&gt; --start 1s</code> · <code>cutora split &lt;id&gt; --at 4s</code> · drag, ripple, magnet snap. Everything quantised to frame boundaries.</p>
+      </article>
+      <article class="step" data-step="3">
+        <span class="step-num">3</span>
+        <h3>Grade and effect</h3>
+        <p><code>cutora effect-set --effect grade --params '{"exposure":1.0}'</code>: chroma-key, background, bloom, sharpen, denoise, vignette, mosaic, HSL, LUT.</p>
+      </article>
+      <article class="step" data-step="4">
+        <span class="step-num">4</span>
+        <h3>Caption it</h3>
+        <p><code>cutora captions-generate --material &lt;id&gt; --track &lt;lane&gt;</code> transcribes locally into word-timed clips. Karaoke timing included.</p>
+      </article>
+      <article class="step" data-step="5">
+        <span class="step-num">5</span>
+        <h3>Export</h3>
+        <p><code>cutora export --out ep.mp4 --size 4k --wait</code>: NDJSON progress, atomic save, undo everything with <code>cutora undo</code>.</p>
+      </article>
+    </div>
+  </div>
+</section>
 
-  <footer>
-    Cut<span>o</span>ra · free timeline editing · desktop + CLI + MCP over one Rust core · V1 ships when desktop, CLI and MCP all do import → trim → caption → export on the same folder, kill-test green, offline green, 4K offered free.
-  </footer>
+<!-- ================= FEATURES ================= -->
+<section class="section" id="features" aria-label="Features">
+  <span class="eyebrow2 rv">Features</span>
+  <h2 class="sec-title rv">Everything a timeline editor owes you</h2>
+  <p class="sec-sub rv">One core, three surfaces. A feature added once appears in the desktop app, the CLI, and the MCP server.</p>
+  <div class="feat-grid">
+    <div class="feat rv">
+      <div class="fic"><svg><use href="#i-scis"/></svg></div>
+      <h3>Timeline editing</h3>
+      <p>Magnetic lanes, trim, split, move, ripple close-gap, magnet snap, zoom, with overlap rejection. Never silent shifts.</p>
+    </div>
+    <div class="feat rv d1">
+      <div class="fic"><svg><use href="#i-spark"/></svg></div>
+      <h3>Effects &amp; color</h3>
+      <p>Grade, LUT, HSL curves, chroma-key, background, blur, bloom, sharpen, denoise, vignette, mosaic. All params validated.</p>
+    </div>
+    <div class="feat rv d2">
+      <div class="fic"><svg><use href="#i-type"/></svg></div>
+      <h3>Text &amp; captions</h3>
+      <p>Animated templates (pop, fade, slide, bounce, typewriter), SRT import, local whisper transcription, karaoke timing.</p>
+    </div>
+    <div class="feat rv">
+      <div class="fic"><svg><use href="#i-trans"/></svg></div>
+      <h3>Transitions &amp; multicam</h3>
+      <p>Dissolve, wipes, fades with handle clamping. Multi-angle groups with audio-sync offsets and programmed switches.</p>
+    </div>
+    <div class="feat rv d1">
+      <div class="fic"><svg><use href="#i-wave"/></svg></div>
+      <h3>Audio that behaves</h3>
+      <p>Denoise, voice change, vocal isolation, TTS, audio extract, plus LUFS loudness and timeline mixing.</p>
+    </div>
+    <div class="feat rv d2">
+      <div class="fic"><svg><use href="#i-dl"/></svg></div>
+      <h3>Export without ransom</h3>
+      <p>MP4/WebM, 720p → 8K, lanczos + AI upscale, audio mux, progress + cancel. Kill-safe atomic saves, one undo stack.</p>
+    </div>
+  </div>
+</section>
+
+<!-- ================= DEVELOPERS ================= -->
+<section class="section" id="developers" aria-label="For developers">
+  <span class="eyebrow2 rv">Developers</span>
+  <h2 class="sec-title rv">We didn't forget the devs</h2>
+  <p class="sec-sub rv">Same brain, three ways in. CLI for scripts, MCP for agents. Both funnel through one validated throat with confirm-gated writes.</p>
+  <div class="devs">
+    <div class="dev-card rv">
+      <h3><svg><use href="#i-term"/></svg>Headless CLI <span class="live" aria-hidden="true"></span></h3>
+      <p>Script everything. Machine output with <code>--json</code>.</p>
+      <pre class="term"><code id="cli-type">cutora split &lt;id&gt; --at 7s
+cutora export --out ep.mp4 --wait
+✓ done in 4.2s</code><span class="caret" aria-hidden="true"></span></pre>
+    </div>
+    <div class="dev-card rv d1">
+      <h3><svg><use href="#i-bot"/></svg>MCP server <span class="live" aria-hidden="true"></span></h3>
+      <p>Your agent drives the timeline. Writes ask first.</p>
+      <div class="chat" id="mcp-chat" aria-label="MCP confirm flow">
+        <div class="bubble agent on">element_trim {id, start:"1s"}</div>
+        <div class="bubble server on">4001 · confirm_token + summary</div>
+        <div class="bubble agent on">re-call with token ✓</div>
+        <div class="bubble server on">{undo_id: 42}</div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- ================= FAQ ================= -->
+<section class="section" id="faq" aria-label="FAQ">
+  <span class="eyebrow2 rv">FAQ</span>
+  <h2 class="sec-title rv">Questions, answered</h2>
+  <div class="faq-list">
+    <details class="faq rv"><summary>Is it really free? What's the catch?</summary><div class="a">No catch. MIT licensed, no accounts, no credits, no locked 4K. If a control refuses to work, that is a bug: report it.</div></details>
+    <details class="faq rv"><summary>Do I need the internet?</summary><div class="a">No. Every V1 feature works offline, including transcription and export. Run <code>cutora doctor</code> to verify your machine.</div></details>
+    <details class="faq rv"><summary>Desktop, CLI, or MCP: which do I use?</summary><div class="a">Desktop for hands-on editing, CLI for batch jobs and scripts (<code>--json</code>), MCP when you want Claude, Codex or Cursor to drive the same timeline while you watch and undo.</div></details>
+    <details class="faq rv"><summary>Where is my project stored?</summary><div class="a">In the job folder: four JSON files plus <code>assets/</code> with local copies of your media. Copy the folder and you copied the project.</div></details>
+    <details class="faq rv"><summary>Something failed. What now?</summary><div class="a">Every error ends with a <code>fix:</code> hint. Exit codes: <code>0</code> ok, <code>2</code> usage, <code>3</code> media-missing, <code>4</code> export-failed. See the <a href="docs/cli.html#errors">CLI errors table</a>.</div></details>
+    <details class="faq rv"><summary>Can two sessions edit the same job?</summary><div class="a">A <code>.lock</code> file serialises writers. A second session gets a clear locked error with the holder pid. Finish or close the first session.</div></details>
+  </div>
+</section>
+
+<!-- ================= CTA ================= -->
+<div class="cta">
+  <div class="cta-box rv">
+    <h2>Cut your first video tonight.</h2>
+    <p>Free forever. Offline by design. Your AI agent can drive it while you watch.</p>
+    <a class="btn primary" href="docs/">
+      <svg><use href="#i-play"/></svg>Start with the docs
+    </a>
+  </div>
+</div>
 </main>
-<script>
-  function currentTheme(){
-    const saved = null;
-    try { return localStorage.getItem('cutora-theme') || 'auto'; } catch(e){ return 'auto'; }
-  }
-  function applyTheme(t){ document.documentElement.setAttribute('data-theme', t); }
-  function toggleTheme(){
-    const order = ['auto','light','dark'];
-    let t = currentTheme();
-    t = order[(order.indexOf(t)+1)%order.length];
-    try { localStorage.setItem('cutora-theme', t); } catch(e){}
-    applyTheme(t);
-  }
-  applyTheme(currentTheme());
-</script>
+
+<footer class="site">
+  <div class="foot-inner">
+    <div class="foot-brand">
+      <a class="brand" href="#top" aria-label="Cutora home">
+        <svg width="24" height="24" viewBox="0 0 100 100" aria-hidden="true"><use href="#cut-mark"/></svg>
+        <span class="brand-name">Cut<em>o</em>ra</span>
+      </a>
+      <p>Free timeline video editing: desktop + CLI + MCP over one Rust core.</p>
+    </div>
+    <div>
+      <h5>Product</h5>
+      <a href="#how">How it works</a>
+      <a href="#features">Features</a>
+      <a href="#developers">Developers</a>
+      <a href="#faq">FAQ</a>
+    </div>
+    <div>
+      <h5>Docs</h5>
+      <a href="docs/">Getting started</a>
+      <a href="docs/cli.html">CLI reference</a>
+      <a href="docs/desktop.html">Desktop</a>
+      <a href="docs/mcp.html">MCP server</a>
+    </div>
+    <div>
+      <h5>Project</h5>
+      <a href="https://github.com/Big-BenW3/Cutora">GitHub</a>
+      <a href="https://github.com/Big-BenW3/Cutora/issues">Report an issue</a>
+      <a href="docs/#mental-model">Architecture</a>
+      <a href="docs/#security">Security</a>
+    </div>
+  </div>
+  <div class="foot-bottom">
+    <span>© <span data-year>2026</span> Cutora · MIT licensed</span>
+    <span class="sp"></span>
+    <a class="icon-btn" href="https://github.com/Big-BenW3/Cutora" aria-label="GitHub repository">
+      <svg><use href="#i-gh"/></svg>
+    </a>
+  </div>
+</footer>
+
+<script src="site.js"></script>
 </body>
 </html>
